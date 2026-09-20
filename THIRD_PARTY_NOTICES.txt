@@ -1,0 +1,16 @@
+NetPulse third-party notices
+
+The application source is MIT licensed. Release binaries are built using
+MinGW-w64 GCC 13 and statically link the GCC C++ runtime. The GCC Runtime
+Library Exception permits eligible application code to retain its own license.
+MinGW-w64 runtime components carry permissive and public-domain notices.
+The setup executable is generated using NSIS 3.09 with the LZMA compressor.
+
+Full notices supplied by the build packages are included in:
+  third-party/MinGW-w64.txt
+  third-party/GCC-Runtime.txt
+  third-party/NSIS.txt
+
+No changes were made to these third-party components. Compiler tools themselves
+are not included in this distribution. Windows system DLLs are supplied by
+Windows and are not redistributed.
