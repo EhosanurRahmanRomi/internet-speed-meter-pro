@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="title desc">
+  <title id="title">NetPulse — Network activity, at a glance</title>
+  <desc id="desc">Original abstract banner with teal and violet traffic waves, a pulse mark, and Windows desktop app typography. This is design artwork, not a screenshot or measured traffic.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0b1323"/><stop offset="1" stop-color="#111c34"/></linearGradient>
+    <linearGradient id="tealWave" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#22d7be" stop-opacity=".05"/><stop offset=".45" stop-color="#55f0cc"/><stop offset="1" stop-color="#55f0cc" stop-opacity=".1"/></linearGradient>
+    <linearGradient id="violetWave" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#9581fb" stop-opacity=".04"/><stop offset=".5" stop-color="#ad9cff"/><stop offset="1" stop-color="#9581fb" stop-opacity=".12"/></linearGradient>
+    <radialGradient id="halo"><stop stop-color="#27b8a0" stop-opacity=".15"/><stop offset="1" stop-color="#27b8a0" stop-opacity="0"/></radialGradient>
+    <pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse"><path d="M36 0H0V36" fill="none" stroke="#6285a8" stroke-opacity=".075" stroke-width="1"/></pattern>
+  </defs>
+  <rect width="1200" height="360" rx="28" fill="url(#background)"/>
+  <rect x="550" y="1" width="649" height="358" rx="28" fill="url(#grid)"/>
+  <ellipse cx="925" cy="125" rx="300" ry="225" fill="url(#halo)"/>
+  <path d="M636 283C677 283 683 268 707 268S744 286 766 277 784 216 807 216 830 282 853 277 872 207 896 207 928 279 949 268 973 240 997 240 1023 252 1050 234 1090 202 1120 202 1160 210 1200 205" fill="none" stroke="url(#violetWave)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M621 216C655 216 664 210 682 210S710 219 732 212 754 156 774 156 796 216 816 199 836 90 857 90 882 212 902 191 923 151 944 151 963 174 986 157 1009 102 1032 102 1060 148 1083 129 1124 82 1148 82 1171 106 1200 102" fill="none" stroke="url(#tealWave)" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="857" cy="90" r="11" fill="#51eec7" fill-opacity=".12"/>
+  <circle cx="857" cy="90" r="4" fill="#68f3d3"/>
+  <circle cx="896" cy="207" r="7" fill="#ad9cff" fill-opacity=".18"/>
+  <circle cx="896" cy="207" r="3" fill="#b9aaff"/>
+  <g font-family="Segoe UI, Inter, Arial, sans-serif">
+    <rect x="48" y="40" width="40" height="40" rx="12" fill="#17453f" stroke="#2b796b"/>
+    <path d="M57 60H64L68 51 73 68 77 60H81" fill="none" stroke="#72f2d3" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="104" y="66" fill="#91d4c9" font-size="12" font-weight="650" letter-spacing="3">NATIVE WINDOWS NETWORK METER</text>
+    <text x="46" y="156" fill="#f3f8ff" font-size="76" font-weight="750" letter-spacing="-3">NetPulse<tspan fill="#58e3c7">.</tspan></text>
+    <text x="49" y="201" fill="#b9c9dd" font-size="25" font-weight="450">Network activity, at a glance.</text>
+    <text x="50" y="244" fill="#8196b1" font-size="15">A compact meter. A clear dashboard. Your local history.</text>
+    <rect x="49" y="280" width="127" height="31" rx="15.5" fill="#15342f" stroke="#28584e"/>
+    <text x="112" y="300" fill="#82edce" font-size="12" font-weight="600" text-anchor="middle">WINDOWS x64</text>
+    <rect x="187" y="280" width="136" height="31" rx="15.5" fill="#1b2840" stroke="#33435d"/>
+    <text x="255" y="300" fill="#b8c7dd" font-size="12" font-weight="600" text-anchor="middle">C++17 / WIN32</text>
+    <rect x="334" y="280" width="99" height="31" rx="15.5" fill="#27243f" stroke="#484164"/>
+    <text x="383" y="300" fill="#c6bafa" font-size="12" font-weight="600" text-anchor="middle">MIT LICENSE</text>
+    <text x="1160" y="332" fill="#607b99" font-size="10" text-anchor="end" letter-spacing="1">ORIGINAL CONCEPT ART · NOT A RUNTIME SCREENSHOT</text>
+  </g>
+</svg>
