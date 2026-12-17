@@ -1,25 +1,15 @@
-NETPULSE 1.1 FOR WINDOWS 10/11 (64 BIT)
+NETPULSE 2.0 FOR WINDOWS 10/11 (64 BIT)
 
-UPGRADE
-1. Right-click the old tray icon and choose Quit NetPulse.
-2. Install the new version, or replace the old portable NetPulse.exe.
-3. Your usage history stays. A one-time migration applies compact byte-meter
-   defaults and backs up the old settings.
+Quit the previous app before installing. Your usage history is preserved.
 
-DEFAULT METER
-Text only. No background, border, or graph. Automatic B/s, KB/s, MB/s, GB/s.
-Double-click the tray icon to open settings.
+Customize > Meter & units: change the text size (8–56 px), font, layout and preset.
+Customize > Size & colors: enter width/height; enable Exact dimensions, then Apply size.
+Customize > Bluetooth: enable optional outbound traffic monitoring for WH-1000XM6.
+Restart Windows after installing USBPcap if required, start capture and reconnect your headset.
+A dash indicates unavailable Bluetooth measurement.
 
-CUSTOMIZE
-Meter & units: fonts, units, layout, optional graph, startup switch.
-Frame & colors: background, border thickness/color, padding, width, height.
-Set width and height to 0 to fit content. Click Apply frame size.
+Double-click the bar or tray icon to open the dashboard.
+Startup is optional. The previous Windows startup approval is preserved on upgrade.
 
-STARTUP
-The installer includes a Start with Windows checkbox, selected by default.
-For portable mode, enable Start with Windows in the app and keep the EXE in
-its permanent folder. Startup opens only the meter and tray.
-
-The executable is unsigned. Compilation and automated core/layout tests pass;
-the updated Windows interface and startup flow still need runtime testing.
-See README.md and VALIDATION.md for details.
+The application and installer are unsigned.
+See README.md and VALIDATION.md for tested behavior and remaining checks.

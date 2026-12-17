@@ -1,4 +1,4 @@
-// NetPulse 1.1.0 | Native Windows network monitor | MIT license
+// NetPulse 2.0.0 | Native Windows network monitor | MIT license
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -21,6 +21,7 @@
 #include <commctrl.h>
 #include <gdiplus.h>
 #include <dwmapi.h>
+#include <uxtheme.h>
 #include <string>
 #include <vector>
 #include <map>
@@ -28,23 +29,28 @@
 #include <sstream>
 #include "core.h"
 #include "widget_model.h"
+#include "bluetooth_win.h"
 using namespace Gdiplus;
 using std::wstring;
 
 constexpr wchar_t APP[] = L"NetPulse";
 constexpr UINT TRAY = WM_APP + 1;
+constexpr UINT ACTIVATE_APP = WM_APP + 2;
+constexpr UINT QUIT_APP = WM_APP + 3;
+constexpr int MIN_FONT = 8, MAX_FONT = 56, MAX_FRAME_WIDTH = 1400, MAX_FRAME_HEIGHT = 600;
 struct Settings {
     bool light = false, widget = true, topmost = true, transparent = true, clickThrough = false,
          locked = false;
-    bool horizontal = false, bold = true, miniGraph = false, closeToTray = true, startHidden = true;
+    bool horizontal = true, bold = true, miniGraph = false, closeToTray = true, startHidden = false;
+    bool bluetooth = false, exactSize = false;
     int interval = 1000, unit = np::AutoBytes, fontSize = 14, opacity = 100, historySeconds = 120,
         resetDay = 1;
-    int settingsVersion = 2, borderWidth = 0, padding = 3, frameWidth = 0, frameHeight = 0;
+    int settingsVersion = 3, borderWidth = 0, padding = 4, frameWidth = 0, frameHeight = 0;
     int widgetX = INT_MIN, widgetY = INT_MIN;
     double capGiB = 0;
     COLORREF download = RGB(59, 211, 178), upload = RGB(163, 143, 255), background = RGB(19, 24, 35),
-             text = RGB(239, 243, 250), borderColor = RGB(116, 130, 155);
-    wstring font = L"Segoe UI", adapter = L"auto";
+             text = RGB(229, 243, 250), borderColor = RGB(83, 122, 150);
+    wstring font = L"Consolas", adapter = L"auto";
 } cfg;
 struct Adapter {
     wstring id, name, description, ip, mac;
@@ -58,10 +64,12 @@ struct Sample {
 HINSTANCE instance;
 HWND mainWindow = nullptr, widgetWindow = nullptr;
 HFONT uiFont = nullptr;
+HBRUSH editBrush = nullptr;
 ULONG_PTR gdiToken;
 HICON appIcon = nullptr;
 UINT taskbarCreated = 0;
 float dpiScale = 1;
+float layoutWidth = 0, layoutHeight = 0;
 int page = 0, settingsTab = 0, historyOffset = 0;
 bool quitting = false, paused = false, saveFailed = false, trayReady = false;
 wstring dataDir, settingsPath, usagePath;
@@ -87,6 +95,14 @@ COLORREF customColors[16]{};
 bool backgroundLaunch = false, requestDashboard = false, firstRun = false;
 int trayRetries = 0;
 DWORD widgetError = 0;
+np::BluetoothMeter bluetoothMeter;
+double bluetoothKbps = 0;
+uint64_t bluetoothBytes = 0;
+unsigned bluetoothGeneration = 0;
+np::BluetoothState bluetoothDisplayState = np::BluetoothState::Off;
+ULONGLONG bluetoothTick = 0;
+SIZE renderedSize{};
+bool rebuildingControls = false;
 void renderWidget();
 void applyWidget(bool place = false);
 void bringMain();
@@ -96,6 +112,54 @@ const std::vector<int> unitChoices = {np::AutoBytes, np::Bytes,     np::KiloByte
 
 int px(float n) {
     return int(n * dpiScale + .5f);
+}
+float windowScale(HWND window) {
+    return std::max(96u, GetDpiForWindow(window)) / 96.f;
+}
+void updateLayoutSize(RECT bounds) {
+    const float native = windowScale(mainWindow);
+    dpiScale = std::max(.35f, std::min({native, bounds.right / 940.f, bounds.bottom / 620.f}));
+    layoutWidth = bounds.right / dpiScale;
+    layoutHeight = bounds.bottom / dpiScale;
+}
+wstring bluetoothStatus() {
+    switch (bluetoothDisplayState) {
+    case np::BluetoothState::Off: return L"Off";
+    case np::BluetoothState::Manual: return L"Click Start Bluetooth capture";
+    case np::BluetoothState::Starting: return L"Starting capture. Approve Windows if prompted.";
+    case np::BluetoothState::NoDriver: return L"Install USBPcap or restart Windows after installing it";
+    case np::BluetoothState::NoAdapter: return L"No unique USB Bluetooth adapter found";
+    case np::BluetoothState::NoHeadset: return L"Pair your WH-1000XM6 in Windows";
+    case np::BluetoothState::Reconnect: return L"Reconnect WH-1000XM6 once, then play audio";
+    case np::BluetoothState::Live: return L"Measuring outgoing data to WH-1000XM6";
+    case np::BluetoothState::Failed: return L"Capture stopped. Click Start to retry.";
+    }
+    return L"Off";
+}
+wstring bluetoothReading() {
+    if (paused || bluetoothDisplayState != np::BluetoothState::Live)
+        return L"— kbps";
+    wchar_t buf[32]{};
+    swprintf(buf, std::size(buf), L"%.0f kbps", bluetoothKbps);
+    return buf;
+}
+void sampleBluetooth(ULONGLONG now) {
+    if (!cfg.bluetooth) {
+        bluetoothDisplayState = np::BluetoothState::Off;
+        return;
+    }
+    auto state = bluetoothMeter.state();
+    auto generation = bluetoothMeter.generation();
+    auto count = bluetoothMeter.bytes();
+    bluetoothDisplayState = state == np::BluetoothState::Off ? np::BluetoothState::Manual : state;
+    if (state == np::BluetoothState::Live && generation == bluetoothGeneration &&
+        bluetoothTick && now > bluetoothTick && now - bluetoothTick <= 10000 && count >= bluetoothBytes)
+        bluetoothKbps = double(count - bluetoothBytes) * 8. / double(now - bluetoothTick);
+    else
+        bluetoothKbps = 0;
+    bluetoothBytes = count;
+    bluetoothTick = now;
+    bluetoothGeneration = generation;
 }
 Color col(COLORREF c, BYTE a = 255) {
     return Color(a, GetRValue(c), GetGValue(c), GetBValue(c));
@@ -107,8 +171,8 @@ Theme theme() {
     if (cfg.light)
         return {Color(244, 246, 251), Color(255, 255, 255), Color(255, 255, 255), Color(221, 226, 237),
                 Color(24, 34, 52),    Color(98, 110, 132),  Color(109, 80, 225),  Color(237, 231, 255)};
-    return {Color(13, 17, 25),    Color(17, 22, 32),    Color(23, 29, 41),    Color(43, 51, 67),
-            Color(237, 242, 250), Color(142, 156, 178), Color(164, 145, 255), Color(43, 35, 67)};
+    return {Color(9, 15, 24),    Color(12, 22, 34),    Color(16, 28, 43),    Color(38, 60, 80),
+            Color(229, 243, 250), Color(154, 178, 198), Color(72, 229, 205), Color(22, 58, 64)};
 }
 void fill(Graphics &g, float x, float y, float w, float h, Color c) {
     SolidBrush b(c);
@@ -233,10 +297,12 @@ void loadSettings() {
     cfg.bold = iniInt(L"bold", 1);
     cfg.miniGraph = iniInt(L"miniGraph", 0);
     cfg.closeToTray = iniInt(L"closeToTray", 1);
-    cfg.startHidden = iniInt(L"startHidden", 1);
+    cfg.startHidden = iniInt(L"settingsVersion", 0) >= 3 && iniInt(L"startHidden", 0);
+    cfg.bluetooth = iniInt(L"bluetooth", 0);
+    cfg.exactSize = iniInt(L"exactSize", 0);
     cfg.interval = std::clamp(iniInt(L"interval", 1000), 250, 3000);
     cfg.unit = std::clamp(iniInt(L"unit", np::AutoBytes), 0, int(np::GigaBytes));
-    cfg.fontSize = std::clamp(iniInt(L"fontSize", 14), 10, 32);
+    cfg.fontSize = std::clamp(iniInt(L"fontSize", 14), MIN_FONT, MAX_FONT);
     cfg.opacity = std::clamp(iniInt(L"opacity", 100), 20, 100);
     cfg.historySeconds = std::clamp(iniInt(L"historySeconds", 120), 30, 300);
     cfg.resetDay = std::clamp(iniInt(L"resetDay", 1), 1, 28);
@@ -244,8 +310,8 @@ void loadSettings() {
     cfg.widgetY = iniInt(L"widgetY", INT_MIN);
     cfg.borderWidth = std::clamp(iniInt(L"borderWidth", 0), 0, 8);
     cfg.padding = std::clamp(iniInt(L"padding", 3), 0, 24);
-    cfg.frameWidth = std::clamp(iniInt(L"frameWidth", 0), 0, 1000);
-    cfg.frameHeight = std::clamp(iniInt(L"frameHeight", 0), 0, 400);
+    cfg.frameWidth = std::clamp(iniInt(L"frameWidth", 0), 0, MAX_FRAME_WIDTH);
+    cfg.frameHeight = std::clamp(iniInt(L"frameHeight", 0), 0, MAX_FRAME_HEIGHT);
     cfg.borderColor = iniInt(L"borderColor", cfg.borderColor) & 0xffffff;
     // One-time migration addresses the user's 1.0 defaults; retain history,
     // adapter choice, font and colors. Future 1.1 launches respect saved choices.
@@ -256,11 +322,11 @@ void loadSettings() {
         cfg.borderWidth = 0;
         cfg.padding = 3;
         cfg.frameWidth = cfg.frameHeight = 0;
-        cfg.startHidden = true;
+        cfg.startHidden = false;
         cfg.opacity = 100;
         cfg.widget = true;
     }
-    cfg.font = ini(L"font", L"Segoe UI");
+    cfg.font = ini(L"font", L"Consolas");
     cfg.adapter = ini(L"adapter", L"auto");
     cfg.download = iniInt(L"download", cfg.download) & 0xffffff;
     cfg.upload = iniInt(L"upload", cfg.upload) & 0xffffff;
@@ -296,6 +362,8 @@ void saveSettings() {
     WRITE(miniGraph);
     WRITE(closeToTray);
     WRITE(startHidden);
+    WRITE(bluetooth);
+    WRITE(exactSize);
     WRITE(interval);
     WRITE(unit);
     WRITE(fontSize);
@@ -325,7 +393,14 @@ bool startupEnabled() {
         yes = RegQueryValueExW(k, L"NetPulse", nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
         RegCloseKey(k);
     }
-    return yes;
+    if (!yes)
+        return false;
+    BYTE data[12]{};
+    DWORD count = sizeof(data), type = 0;
+    const LONG result = RegGetValueW(HKEY_CURRENT_USER,
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run",
+        L"NetPulse", RRF_RT_REG_BINARY, &type, data, &count);
+    return result != ERROR_SUCCESS || count == 0 || (data[0] != 3 && data[0] != 7);
 }
 void setStartup(bool enable) {
     HKEY k;
@@ -339,6 +414,17 @@ void setStartup(bool enable) {
                 ? RegSetValueExW(k, L"NetPulse", 0, REG_SZ, (BYTE *)cmd.c_str(), DWORD((cmd.size() + 1) * 2))
                 : RegDeleteValueW(k, L"NetPulse");
         RegCloseKey(k);
+    }
+    if (r == ERROR_SUCCESS && enable) {
+        // The user explicitly enabled startup from this app. Clear Explorer's
+        // earlier decision for this one entry so the toggle matches actual sign-in.
+        HKEY approval;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER,
+                L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run",
+                0, KEY_SET_VALUE, &approval) == ERROR_SUCCESS) {
+            RegDeleteValueW(approval, L"NetPulse");
+            RegCloseKey(approval);
+        }
     }
     if (r != ERROR_SUCCESS && r != ERROR_FILE_NOT_FOUND)
         MessageBoxW(mainWindow, L"Windows could not change the startup setting.", APP, MB_ICONERROR);
@@ -397,6 +483,7 @@ void refreshDetails() {
 }
 void poll() {
     ULONGLONG tick = GetTickCount64();
+    sampleBluetooth(tick);
     double dt = lastTick ? double(tick - lastTick) / 1000. : 0;
     lastTick = tick;
     PMIB_IF_TABLE2 table = nullptr;
@@ -492,7 +579,7 @@ void poll() {
     samples.push_back({current.down, current.up, double(tick) / 1000.});
     while (!samples.empty() && samples.front().time < double(tick) / 1000. - 300)
         samples.pop_front();
-    if (tick - lastDetails > 10000) {
+    if (page == 2 && IsWindowVisible(mainWindow) && tick - lastDetails > 10000) {
         refreshDetails();
         lastDetails = tick;
     }
@@ -509,6 +596,7 @@ void poll() {
     if (trayReady) {
         wstring tip = L"NetPulse\nDownload: " + np::speed(current.down, cfg.unit) + L"\nUpload: " +
                       np::speed(current.up, cfg.unit);
+        if (cfg.bluetooth) tip += L"\nBluetooth: " + bluetoothReading();
         wcsncpy_s(tray.szTip, tip.c_str(), _TRUNCATE);
         tray.uFlags = NIF_TIP;
         Shell_NotifyIconW(NIM_MODIFY, &tray);
@@ -577,20 +665,21 @@ void drawMain(Graphics &g, int width, int height) {
     g.ScaleTransform(dpiScale, dpiScale);
     float w = width / dpiScale, h = height / dpiScale;
     auto t = theme();
-    fill(g, 0, 0, w, h, t.bg);
+    LinearGradientBrush ambient(PointF(0, 0), PointF(w, h), t.bg,
+                                cfg.light ? Color(226, 239, 249) : Color(15, 33, 53));
+    g.FillRectangle(&ambient, 0.f, 0.f, w, h);
     fill(g, 0, 0, 200, h, t.side);
     fill(g, 199, 0, 1, h, t.border);
-    roundRect(g, 22, 27, 36, 36, 10, t.accent);
-    text(g, L"N", 22, 25, 36, 38, 24, Color(255, 255, 255), true, StringAlignmentCenter);
+    roundRect(g, 22, 27, 36, 36, 9, t.selected, t.accent);
+    Pen pulse(t.accent, 2);
+    PointF mark[] = {{27, 46}, {34, 46}, {39, 37}, {44, 53}, {48, 46}, {54, 46}};
+    g.DrawLines(&pulse, mark, int(std::size(mark)));
     text(g, L"NetPulse", 70, 24, 125, 32, 21, t.fg, true);
     text(g, L"NETWORK MONITOR", 23, 78, 160, 24, 9, t.muted, true);
-    text(g, L"PRIVATE BY DESIGN", 23, h - 91, 170, 20, 9, t.muted, true);
-    text(g, L"Native. Local. Yours.", 23, h - 68, 165, 20, 12, t.muted);
-    text(g, L"Version 1.1.0", 23, h - 44, 165, 20, 11, t.muted);
+    text(g, L"NetPulse 2.0", 23, h - 50, 165, 22, 11, t.muted);
     float x = 232, cw = w - 264;
-    const wchar_t *titles[] = {L"Your network, at a glance.", L"Every byte, accounted for.",
-                               L"Choose your connection.", L"Make it your own.",
-                               L"Small app. Clear purpose."};
+    const wchar_t *titles[] = {L"Live network", L"Data usage", L"Network adapters",
+                               L"Settings", L"About NetPulse"};
     const wchar_t *subtitles[] = {L"Live throughput and usage from your selected network adapter.",
                                   L"Local history, session totals, and a budget you control.",
                                   L"Monitor the default route or select a specific network adapter.",
@@ -612,7 +701,7 @@ void drawMain(Graphics &g, int width, int height) {
                L"Peak  " + np::speed(peakUp, cfg.unit), col(cfg.upload));
         metric(g, x + 2 * (mw + gap), 113, mw, L"USED TODAY", np::data(du.down + du.up),
                L"↓ " + np::data(du.down) + L"    ↑ " + np::data(du.up), t.accent);
-        float gh = std::max(210.f, h - 435);
+        float gh = std::max(172.f, h - 442);
         roundRect(g, x, 255, cw, gh, 12, t.card, t.border);
         text(g, L"Network activity", x + 22, 267, cw - 260, 28, 15, t.fg, true);
         text(g, L"●  Download", x + cw - 220, 270, 108, 23, 11, col(cfg.download));
@@ -622,8 +711,9 @@ void drawMain(Graphics &g, int width, int height) {
         roundRect(g, x, yy, cw, 106, 12, t.card, t.border);
         text(g, L"ACTIVE CONNECTION", x + 22, yy + 12, cw - 220, 20, 10, t.muted, true);
         text(g, selectedLabel, x + 22, yy + 36, cw - 220, 26, 17, t.fg, true);
-        text(g, L"Session  ↓ " + np::data(sessionDown) + L"    ↑ " + np::data(sessionUp), x + 22, yy + 72,
-             cw - 240, 20, 11, t.muted);
+        wstring summary = cfg.bluetooth ? L"Bluetooth  " + bluetoothReading()
+                                        : L"Session  ↓ " + np::data(sessionDown) + L"    ↑ " + np::data(sessionUp);
+        text(g, summary, x + 22, yy + 72, cw - 240, 20, 11, t.muted);
     } else if (page == 1) {
         float mw = (cw - 28) / 3;
         auto u = totalSince(cycle());
@@ -697,18 +787,15 @@ void drawMain(Graphics &g, int width, int height) {
         roundRect(g, x + half + 18, sy, half, h - sy - 67, 12, t.card, t.border);
         if (settingsTab == 0) {
             text(g, L"TYPE & UNITS", x + 20, sy + 13, half - 40, 24, 11, t.muted, true);
-            text(g, L"Font family and size", x + 20, sy + 50, half - 40, 22, 12, t.fg);
-            text(g, L"Speed units", x + 20, sy + 142, half - 40, 22, 12, t.fg);
-            text(g, L"Layout", x + 20, sy + 210, half - 40, 22, 12, t.fg);
+            text(g, L"Font family and size (px)", x + 20, sy + 45, half - 40, 22, 12, t.fg);
+            text(g, L"Speed units", x + 20, sy + 151, half - 40, 22, 12, t.fg);
+            text(g, L"Layout", x + 20, sy + 215, half - 40, 22, 12, t.fg);
             float rx = x + half + 38;
             text(g, L"METER BEHAVIOR", rx, sy + 13, half - 40, 24, 11, t.muted, true);
-            text(g, L"Drag the numbers to move a transparent meter.", rx, sy + 231, half - 40, 22, 11,
-                 t.muted);
-            text(g, L"Use the tray menu to unlock or restore it.", rx, sy + 254, half - 40, 22, 11, t.muted);
-            text(g, L"Windows startup opens only the meter and tray.", rx, sy + 358, half - 40, 22, 11,
-                 t.muted);
-            text(g, L"Background and borders: open Frame & colors.", rx, sy + 382, half - 40, 22, 11,
-                 t.muted);
+            text(g, L"Drag the meter to move it.", rx, sy + 220, half - 40, 22, 11, t.muted);
+            if (renderedSize.cx > 0 && cfg.widget)
+                text(g, L"On screen: " + std::to_wstring(renderedSize.cx) + L" × " +
+                        std::to_wstring(renderedSize.cy) + L" px", rx, sy + 264, half - 40, 22, 12, t.accent);
         } else if (settingsTab == 2) {
             text(g, L"COLORS & BACKGROUND", x + 20, sy + 13, half - 40, 24, 11, t.muted, true);
             const wchar_t *labels[] = {L"Download arrow", L"Upload arrow", L"Background", L"Text",
@@ -724,8 +811,22 @@ void drawMain(Graphics &g, int width, int height) {
             text(g, L"Space around the text", rx, sy + 125, half - 40, 22, 12, t.fg);
             text(g, L"Width in pixels (0 = fit content)", rx, sy + 199, half - 40, 22, 12, t.fg);
             text(g, L"Height in pixels (0 = fit content)", rx, sy + 272, half - 40, 22, 12, t.fg);
-            text(g, L"The frame never shrinks below the text size.", rx, sy + 391, half - 40, 22, 10,
+            text(g, cfg.exactSize ? L"Small exact frames can clip text." : L"Fit mode leaves enough space for all readings.",
+                 rx, sy + 383, half - 40, 21, 10,
                  t.muted);
+        } else if (settingsTab == 3) {
+            text(g, L"BLUETOOTH AUDIO RATE", x + 20, sy + 13, half - 40, 24, 11, t.muted, true);
+            text(g, L"Sony WH-1000XM6", x + 20, sy + 49, half - 40, 36, 19, t.fg, true);
+            text(g, bluetoothReading(), x + 20, sy + 89, half - 40, 52, 28, t.accent, true,
+                 StringAlignmentNear, L"Consolas");
+            text(g, bluetoothStatus(), x + 20, sy + 246, half - 40, 25, 11, t.fg);
+            float rx = x + half + 38;
+            text(g, L"CAPTURE SETUP", rx, sy + 13, half - 40, 24, 11, t.muted, true);
+            text(g, L"1. Install USBPcap and restart Windows.", rx, sy + 63, half - 40, 32, 12, t.fg);
+            text(g, L"2. Start capture and approve Windows if asked.", rx, sy + 101, half - 40, 32, 12, t.fg);
+            text(g, L"3. Reconnect the headset, then play audio.", rx, sy + 139, half - 40, 32, 12, t.fg);
+            text(g, L"Counts outbound Bluetooth ACL payload.", rx, sy + 212, half - 40, 25, 12, t.muted);
+            text(g, L"No packet files. No internet connection needed.", rx, sy + 240, half - 40, 25, 11, t.muted);
         } else {
             text(g, L"MONITORING & STARTUP", x + 20, sy + 13, half - 40, 24, 11, t.muted, true);
             text(g, L"Refresh interval", x + 20, sy + 48, half - 40, 24, 12, t.fg);
@@ -744,15 +845,15 @@ void drawMain(Graphics &g, int width, int height) {
              11, t.muted);
     } else {
         roundRect(g, x, 113, cw, 226, 12, t.card, t.border);
-        text(g, L"NetPulse 1.1", x + 25, 132, cw - 50, 44, 30, t.fg, true);
-        text(g, L"Your connection. Your settings. Your data.", x + 25, 178, cw - 50, 28, 16, t.accent, true);
+        text(g, L"NetPulse 2.0", x + 25, 132, cw - 50, 44, 30, t.fg, true);
+        text(g, L"Live network and Bluetooth traffic", x + 25, 178, cw - 50, 28, 16, t.accent, true);
         text(g, L"Live network traffic, an adjustable desktop meter, and local usage history.", x + 25, 224,
              cw - 50, 25, 13, t.fg);
         text(g, L"No account. No ads. No telemetry. No background speed tests.", x + 25, 257, cw - 50, 25, 13,
              t.fg);
         text(g, L"Built with C++17 and the Windows API. Source included under the MIT license.", x + 25, 292,
              cw - 50, 25, 12, t.muted);
-        roundRect(g, x, 357, cw, 198, 12, t.card, t.border);
+        roundRect(g, x, 357, cw, 178, 12, t.card, t.border);
         text(g, L"Know what is being measured", x + 23, 371, cw - 46, 30, 17, t.fg, true);
         text(g, L"Speeds reflect traffic through the selected adapter, including local network transfers.",
              x + 23, 415, cw - 46, 25, 12, t.muted);
@@ -827,12 +928,28 @@ enum IDs {
     FRAME_HEIGHT,
     APPLY_FRAME,
     COLOR_BORDER,
-    COMPACT_PRESET
+    COMPACT_PRESET,
+    TAB_BLUETOOTH,
+    TOGGLE_BLUETOOTH,
+    START_BLUETOOTH,
+    USBPCAP_HELP,
+    TOGGLE_EXACT,
+    FONT_PIXELS,
+    APPLY_FONT,
+    DIGITAL_PRESET
 };
 void rebuildControls();
 void applyWidget(bool place);
 void command(int id, int notification = 0);
 void bringMain() {
+    if (!mainWindow)
+        return;
+    RECT bounds{}, anchor{};
+    GetWindowRect(mainWindow, &bounds);
+    if (!MonitorFromRect(&bounds, MONITOR_DEFAULTTONULL) &&
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &anchor, 0))
+        SetWindowPos(mainWindow, nullptr, anchor.left + 24, anchor.top + 24, 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     ShowWindow(mainWindow, SW_RESTORE);
     SetForegroundWindow(mainWindow);
 }
@@ -846,6 +963,8 @@ HWND control(int id, const wchar_t *cls, const wstring &label, float x, float y,
     HWND c = CreateWindowExW(0, cls, label.c_str(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | style, px(x), px(y),
                              px(w), px(h), mainWindow, (HMENU)(INT_PTR)id, instance, nullptr);
     SendMessageW(c, WM_SETFONT, (WPARAM)uiFont, TRUE);
+    if (wcscmp(cls, L"BUTTON") == 0)
+        SetWindowTheme(c, L"", L"");
     controls.push_back({c, id});
     return c;
 }
@@ -862,18 +981,27 @@ void toggle(int id, const wchar_t *label, bool value, float x, float y, float w)
     button(id, wstring(value ? L"●  " : L"○  ") + label + (value ? L"    On" : L"    Off"), x, y, w, 31);
 }
 void rebuildControls() {
+    if (rebuildingControls || !mainWindow)
+        return;
+    rebuildingControls = true;
     HWND focused = GetFocus();
     int focusID = focused ? GetDlgCtrlID(focused) : 0;
     destroyControls();
     RECT rc;
     GetClientRect(mainWindow, &rc);
-    float w = rc.right / dpiScale, h = rc.bottom / dpiScale, x = 232, cw = w - 264;
+    updateLayoutSize(rc);
+    if (editBrush) DeleteObject(editBrush);
+    editBrush = CreateSolidBrush(cfg.light ? RGB(250, 252, 255) : RGB(23, 40, 56));
+    if (uiFont) DeleteObject(uiFont);
+    uiFont = CreateFontW(-px(12), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    float h = layoutHeight, x = 232, cw = layoutWidth - 264;
     const wchar_t *nav[] = {L"◈   Dashboard", L"▤   Data usage", L"⇄   Adapters", L"⚙   Customize",
                             L"ⓘ   About"};
     for (int i = 0; i < 5; i++)
         button(NAV + i, nav[i], 13, 122 + i * 49, 174, 40);
     if (page == 0) {
-        float yy = 255 + std::max(210.f, h - 435) + 16;
+        float yy = 255 + std::max(172.f, h - 442) + 16;
         button(PAUSE, paused ? L"Resume monitoring" : L"Pause monitoring", x + cw - 197, yy + 18, 176);
         button(SHOW_WIDGET, cfg.widget ? L"Hide floating meter" : L"Show floating meter", x + cw - 197,
                yy + 59, 176);
@@ -906,24 +1034,26 @@ void rebuildControls() {
         button(NEWER, L"Previous", x + cw - 194, h - 81, 96);
     }
     if (page == 3) {
-        button(TAB_WIDGET, L"Meter & units", x, 113, 145, 36);
-        button(TAB_FRAME, L"Frame & colors", x + 155, 113, 151, 36);
-        button(TAB_APP, L"Startup & app", x + 316, 113, 151, 36);
+        float tab = std::min(146.f, (cw - 30) / 4);
+        button(TAB_WIDGET, L"Meter & units", x, 113, tab, 36);
+        button(TAB_FRAME, L"Size & colors", x + tab + 10, 113, tab, 36);
+        button(TAB_BLUETOOTH, L"Bluetooth", x + 2 * (tab + 10), 113, tab, 36);
+        button(TAB_APP, L"Startup & app", x + 3 * (tab + 10), 113, tab, 36);
         button(RESET_DEFAULTS, L"Reset appearance", x + cw - 158, h - 49, 158, 30);
         float sy = 165, half = (cw - 18) / 2, left = x + 20, right = x + half + 38, sw = half - 40;
         if (settingsTab == 0) {
-            button(FONT_PICK, cfg.font, left, sy + 79, sw - 75);
-            std::vector<wstring> sizes;
-            for (int size = 10; size <= 32; ++size)
-                sizes.push_back(std::to_wstring(size) + L" px");
-            combo(FONT_SIZE, sizes, cfg.fontSize - 10, left + sw - 68, sy + 81, 68);
+            button(FONT_PICK, cfg.font, left, sy + 74, sw * .58f, 32);
+            control(FONT_PIXELS, L"EDIT", std::to_wstring(cfg.fontSize), left + sw * .58f + 8, sy + 75,
+                    sw * .42f - 8, 30, WS_BORDER | ES_NUMBER | ES_AUTOHSCROLL);
+            SendDlgItemMessageW(mainWindow, FONT_PIXELS, EM_SETLIMITTEXT, 2, 0);
+            button(APPLY_FONT, L"Apply text size", left, sy + 111, sw, 30);
             auto chosen = std::find(unitChoices.begin(), unitChoices.end(), cfg.unit);
             combo(UNIT,
                   {L"Auto bytes: B/s → KB/s → MB/s → GB/s", L"B/s (bytes per second)", L"KB/s", L"MB/s",
                    L"GB/s", L"Auto bits: bps → Kbps → Mbps", L"Kbps", L"Mbps", L"Gbps", L"KiB/s (1024 bytes)",
                    L"MiB/s (1024 KiB)"},
-                  int(chosen - unitChoices.begin()), left, sy + 173, sw);
-            combo(LAYOUT, {L"Stacked • two rows", L"Horizontal • one row"}, cfg.horizontal ? 1 : 0, left,
+                  int(chosen - unitChoices.begin()), left, sy + 179, sw);
+            combo(LAYOUT, {L"Stacked", L"Horizontal"}, cfg.horizontal ? 1 : 0, left,
                   sy + 241, sw);
             toggle(TOGGLE_BOLD, L"Bold font", cfg.bold, left, sy + 287, sw);
             toggle(SHOW_WIDGET, L"Show floating meter", cfg.widget, left, sy + 325, sw);
@@ -933,6 +1063,7 @@ void rebuildControls() {
             toggle(TOGGLE_LOCK, L"Lock meter position", cfg.locked, right, sy + 140, sw);
             toggle(TOGGLE_CLICK, L"Click through meter", cfg.clickThrough, right, sy + 182, sw);
             toggle(TOGGLE_STARTUP, L"Start with Windows", startupEnabled(), right, sy + 307, sw);
+            button(DIGITAL_PRESET, L"Use digital bar", right, sy + 349, sw, 34);
         } else if (settingsTab == 2) {
             button(COLOR_DOWN, hexColor(cfg.download), left + sw - 110, sy + 56, 110, 30);
             button(COLOR_UP, hexColor(cfg.upload), left + sw - 110, sy + 98, 110, 30);
@@ -957,7 +1088,12 @@ void rebuildControls() {
                     WS_BORDER | ES_NUMBER | ES_AUTOHSCROLL);
             SendDlgItemMessageW(mainWindow, FRAME_WIDTH, EM_SETLIMITTEXT, 4, 0);
             SendDlgItemMessageW(mainWindow, FRAME_HEIGHT, EM_SETLIMITTEXT, 3, 0);
-            button(APPLY_FRAME, L"Apply frame size", right, sy + 349, sw);
+            toggle(TOGGLE_EXACT, L"Exact dimensions", cfg.exactSize, right, sy + 338, sw * .55f);
+            button(APPLY_FRAME, L"Apply size", right + sw * .55f + 8, sy + 338, sw * .45f - 8, 31);
+        } else if (settingsTab == 3) {
+            toggle(TOGGLE_BLUETOOTH, L"Show Bluetooth rate", cfg.bluetooth, left, sy + 150, sw);
+            button(START_BLUETOOTH, L"Start Bluetooth capture", left, sy + 195, sw);
+            button(USBPCAP_HELP, L"Get USBPcap", right, sy + 300, sw);
         } else {
             combo(INTERVAL,
                   {L"250 ms • responsive", L"500 ms", L"1000 ms • balanced", L"2000 ms",
@@ -991,9 +1127,9 @@ void rebuildControls() {
         }
     }
     if (page == 4) {
-        button(OPEN_FOLDER, L"Open data folder", x, 578, 158);
-        button(RESET_SESSION, L"Reset session", x + 169, 578, 144);
-        button(EXIT_APP, L"Quit NetPulse", x + 324, 578, 144);
+        button(OPEN_FOLDER, L"Open data folder", x, h - 77, 158);
+        button(RESET_SESSION, L"Reset session", x + 169, h - 77, 144);
+        button(EXIT_APP, L"Quit NetPulse", x + 324, h - 77, 144);
     }
     InvalidateRect(mainWindow, nullptr, FALSE);
     if (focusID) {
@@ -1001,6 +1137,7 @@ void rebuildControls() {
         if (c)
             SetFocus(c);
     }
+    rebuildingControls = false;
 }
 void drawButton(DRAWITEMSTRUCT *d) {
     Graphics g(d->hDC);
@@ -1014,7 +1151,8 @@ void drawButton(DRAWITEMSTRUCT *d) {
          selected = nav ? (d->CtlID - NAV == UINT(page))
                         : (d->CtlID == TAB_WIDGET && settingsTab == 0) ||
                               (d->CtlID == TAB_APP && settingsTab == 1) ||
-                              (d->CtlID == TAB_FRAME && settingsTab == 2);
+                              (d->CtlID == TAB_FRAME && settingsTab == 2) ||
+                              (d->CtlID == TAB_BLUETOOTH && settingsTab == 3);
     Color background = nav ? t.side : t.bg;
     fill(g, 0, 0, w, h, background);
     roundRect(g, 0, 0, w - 1, h - 1, 7,
@@ -1085,14 +1223,17 @@ void resetBaselines() {
     samples.clear();
 }
 void command(int id, int notification) {
+    if (rebuildingControls)
+        return;
     if (id >= NAV && id < NAV + 5) {
         page = id - NAV;
+        if (page == 2) refreshDetails();
         historyOffset = 0;
         rebuildControls();
         return;
     }
     auto selection = [&](int n) { return int(SendDlgItemMessageW(mainWindow, n, CB_GETCURSEL, 0, 0)); };
-    if (id == CAP_EDIT || id == DAY_EDIT || id == FRAME_WIDTH || id == FRAME_HEIGHT)
+    if (id == CAP_EDIT || id == DAY_EDIT || id == FRAME_WIDTH || id == FRAME_HEIGHT || id == FONT_PIXELS)
         return;
     switch (id) {
     case PAUSE:
@@ -1115,6 +1256,25 @@ void command(int id, int notification) {
     case TAB_APP:
         settingsTab = 1;
         break;
+    case TAB_BLUETOOTH:
+        settingsTab = 3;
+        break;
+    case TOGGLE_BLUETOOTH:
+        cfg.bluetooth = !cfg.bluetooth;
+        if (cfg.bluetooth)
+            bluetoothMeter.start();
+        else
+            bluetoothMeter.requestStop();
+        sampleBluetooth(GetTickCount64());
+        break;
+    case START_BLUETOOTH:
+        cfg.bluetooth = true;
+        bluetoothMeter.start();
+        sampleBluetooth(GetTickCount64());
+        break;
+    case USBPCAP_HELP:
+        ShellExecuteW(mainWindow, L"open", L"https://desowin.org/usbpcap/", nullptr, nullptr, SW_SHOWNORMAL);
+        return;
     case EXPORT:
         exportUsage();
         return;
@@ -1140,7 +1300,7 @@ void command(int id, int notification) {
         break;
     case FONT_PICK: {
         LOGFONTW lf{};
-        lf.lfHeight = -px(cfg.fontSize);
+        lf.lfHeight = -cfg.fontSize;
         lf.lfWeight = cfg.bold ? FW_BOLD : FW_NORMAL;
         wcsncpy_s(lf.lfFaceName, cfg.font.c_str(), _TRUNCATE);
         CHOOSEFONTW cf{};
@@ -1148,19 +1308,23 @@ void command(int id, int notification) {
         cf.hwndOwner = mainWindow;
         cf.lpLogFont = &lf;
         cf.Flags = CF_SCREENFONTS | CF_INITTOLOGFONTSTRUCT | CF_LIMITSIZE;
-        cf.nSizeMin = 8;
-        cf.nSizeMax = 24;
+        cf.nSizeMin = 6;
+        cf.nSizeMax = 42;
         if (ChooseFontW(&cf)) {
             cfg.font = lf.lfFaceName;
-            cfg.fontSize = std::clamp(int(std::abs(lf.lfHeight) / dpiScale), 10, 32);
+            cfg.fontSize = std::clamp(int(std::round(std::abs(lf.lfHeight))), MIN_FONT, MAX_FONT);
             cfg.bold = lf.lfWeight >= FW_BOLD;
         }
         break;
     }
-    case FONT_SIZE: {
-        if (notification != CBN_SELCHANGE)
+    case APPLY_FONT: {
+        BOOL valid = FALSE;
+        UINT size = GetDlgItemInt(mainWindow, FONT_PIXELS, &valid, FALSE);
+        if (!valid || size < MIN_FONT || size > MAX_FONT) {
+            MessageBoxW(mainWindow, L"Choose a text size from 8 to 56 pixels.", APP, MB_ICONWARNING);
             return;
-        cfg.fontSize = std::clamp(selection(id) + 10, 10, 32);
+        }
+        cfg.fontSize = int(size);
         break;
     }
     case UNIT:
@@ -1191,27 +1355,34 @@ void command(int id, int notification) {
     case COLOR_BORDER:
         chooseColor(cfg.borderColor);
         break;
+    case TOGGLE_EXACT:
     case APPLY_FRAME: {
         BOOL widthOK = FALSE, heightOK = FALSE;
         UINT width = GetDlgItemInt(mainWindow, FRAME_WIDTH, &widthOK, FALSE);
         UINT height = GetDlgItemInt(mainWindow, FRAME_HEIGHT, &heightOK, FALSE);
-        if (!widthOK || !heightOK || width > 1000 || height > 400) {
+        if (!widthOK || !heightOK || width > MAX_FRAME_WIDTH || height > MAX_FRAME_HEIGHT) {
             MessageBoxW(mainWindow,
-                        L"Width: 0 to 1000 pixels. Height: 0 to 400 pixels. Use 0 to fit the text.", APP,
+                        L"Width: 0 to 1400 pixels. Height: 0 to 600 pixels. Use 0 for automatic sizing.", APP,
                         MB_ICONWARNING);
             return;
         }
         cfg.frameWidth = width;
         cfg.frameHeight = height;
+        if (id == TOGGLE_EXACT)
+            cfg.exactSize = !cfg.exactSize;
         break;
     }
     case COMPACT_PRESET:
+    case DIGITAL_PRESET:
         cfg.widget = true;
-        cfg.transparent = true;
+        cfg.transparent = id == COMPACT_PRESET;
+        cfg.horizontal = true;
+        cfg.font = L"Consolas";
         cfg.miniGraph = false;
-        cfg.borderWidth = 0;
-        cfg.padding = 3;
+        cfg.borderWidth = id == DIGITAL_PRESET ? 1 : 0;
+        cfg.padding = id == DIGITAL_PRESET ? 7 : 3;
         cfg.frameWidth = cfg.frameHeight = 0;
+        cfg.exactSize = false;
         cfg.unit = np::AutoBytes;
         cfg.opacity = 100;
         break;
@@ -1301,6 +1472,7 @@ void command(int id, int notification) {
         cfg.borderWidth = 0;
         cfg.padding = 3;
         cfg.frameWidth = cfg.frameHeight = 0;
+        cfg.exactSize = false;
         cfg.borderColor = defaults.borderColor;
         cfg.download = defaults.download;
         cfg.upload = defaults.upload;
@@ -1354,6 +1526,9 @@ void command(int id, int notification) {
             settingsPath = path;
             loadSettings();
             settingsPath = original;
+            if (!cfg.bluetooth)
+                bluetoothMeter.requestStop();
+            sampleBluetooth(GetTickCount64());
             resetBaselines();
             SetTimer(mainWindow, 1, cfg.interval, nullptr);
             applyWidget(true);
@@ -1401,11 +1576,17 @@ WidgetMetrics measureWidget() {
         numberWidth = std::max(numberWidth, measure(np::speed(888888., cfg.unit)));
     }
     float arrow = std::max(measure(L"↓"), measure(L"↑"));
+    if (cfg.bluetooth) {
+        arrow = std::max(arrow, measure(L"BT"));
+        numberWidth = std::max({numberWidth, measure(L"8888 kbps"), measure(bluetoothReading())});
+    }
     return {np::widgetLayout(numberWidth + arrow + 4, font.GetHeight(&g) + 2, cfg.horizontal, cfg.miniGraph,
-                             cfg.padding, cfg.borderWidth, cfg.frameWidth, cfg.frameHeight),
+                             cfg.padding, cfg.borderWidth, cfg.frameWidth, cfg.frameHeight, cfg.bluetooth ? 3 : 2, cfg.exactSize),
             arrow};
 }
 void clampWidget(int &x, int &y, SIZE size) {
+    x = std::clamp(x, -1000000, 1000000);
+    y = std::clamp(y, -1000000, 1000000);
     RECT r{x, y, x + size.cx, y + size.cy};
     HMONITOR m = MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi{};
@@ -1420,13 +1601,11 @@ void drawWidget(Graphics &g, const WidgetMetrics &m) {
     g.SetSmoothingMode(SmoothingModeAntiAlias);
     // ClearType is not valid on a per-pixel transparent surface.
     g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
-    g.ScaleTransform(dpiScale, dpiScale);
     const auto &l = m.layout;
     if (!cfg.transparent)
         fill(g, 0, 0, l.width, l.height, col(cfg.background));
     if (cfg.borderWidth > 0) {
-        // Explicit strips avoid antialiased ghost pixels outside the border.
-        float b = float(cfg.borderWidth);
+        float b = std::min({float(cfg.borderWidth), l.width / 2, l.height / 2});
         fill(g, 0, 0, l.width, b, col(cfg.borderColor));
         fill(g, 0, l.height - b, l.width, b, col(cfg.borderColor));
         fill(g, 0, b, b, l.height - 2 * b, col(cfg.borderColor));
@@ -1438,25 +1617,28 @@ void drawWidget(Graphics &g, const WidgetMetrics &m) {
     StringFormat format(StringFormat::GenericTypographic());
     format.SetFormatFlags(format.GetFormatFlags() | StringFormatFlagsNoWrap);
     format.SetLineAlignment(StringAlignmentCenter);
-    auto line = [&](float x, float y, const wchar_t *arrow, double value, COLORREF accent) {
+    g.SetClip(RectF(l.inset, l.inset, l.width - 2 * l.inset, l.height - 2 * l.inset));
+    auto line = [&](int index, const wchar_t *arrow, const wstring &number, COLORREF accent) {
+        float x = l.inset + (cfg.horizontal ? index * (l.fieldWidth + l.columnGap) : 0);
+        float y = l.contentTop + (cfg.horizontal ? 0 : index * l.rowHeight);
+        if (l.fieldWidth <= m.arrowWidth + 4) return;
         SolidBrush icon(col(accent)), label(col(cfg.text));
         g.DrawString(arrow, -1, &font, RectF(x, y, m.arrowWidth + 2, l.rowHeight), &format, &icon);
-        auto number = np::speed(value, cfg.unit);
         g.DrawString(number.c_str(), int(number.size()), &font,
                      RectF(x + m.arrowWidth + 4, y, l.fieldWidth - m.arrowWidth - 4, l.rowHeight), &format,
                      &label);
     };
-    line(l.inset, l.contentTop, L"↓", current.down, cfg.download);
-    line(cfg.horizontal ? l.inset + l.fieldWidth + l.columnGap : l.inset,
-         cfg.horizontal ? l.contentTop : l.contentTop + l.rowHeight, L"↑", current.up, cfg.upload);
-    if (cfg.miniGraph)
+    line(0, L"↓", np::speed(current.down, cfg.unit), cfg.download);
+    line(1, L"↑", np::speed(current.up, cfg.unit), cfg.upload);
+    if (cfg.bluetooth) line(2, L"BT", bluetoothReading(), RGB(99, 179, 255));
+    if (cfg.miniGraph && l.graphY + 26 <= l.height - l.inset)
         drawGraph(g, l.inset, l.graphY, l.width - 2 * l.inset, 26, true);
 }
 void renderWidget() {
     if (!widgetWindow || !cfg.widget)
         return;
     WidgetMetrics m = measureWidget();
-    SIZE size{px(m.layout.width), px(m.layout.height)};
+    SIZE size{LONG(m.layout.width), LONG(m.layout.height)};
     RECT rect;
     GetWindowRect(widgetWindow, &rect);
     POINT destination{rect.left, rect.top};
@@ -1499,6 +1681,7 @@ void renderWidget() {
     DeleteDC(mem);
     ReleaseDC(nullptr, screen);
     if (ok) {
+        renderedSize = size;
         cfg.widgetX = destination.x;
         cfg.widgetY = destination.y;
     }
@@ -1507,7 +1690,7 @@ void applyWidget(bool place) {
     if (!widgetWindow)
         return;
     WidgetMetrics m = measureWidget();
-    SIZE size{px(m.layout.width), px(m.layout.height)};
+    SIZE size{LONG(m.layout.width), LONG(m.layout.height)};
     LONG_PTR ex = GetWindowLongPtrW(widgetWindow, GWL_EXSTYLE);
     LONG_PTR next = cfg.clickThrough ? (ex | WS_EX_TRANSPARENT) : (ex & ~WS_EX_TRANSPARENT);
     if (ex != next)
@@ -1543,6 +1726,8 @@ void trayMenu(HWND owner) {
     AppendMenuW(m, MF_STRING | (cfg.clickThrough ? MF_CHECKED : 0), TOGGLE_CLICK, L"Click through meter");
     AppendMenuW(m, MF_STRING | (cfg.locked ? MF_CHECKED : 0), TOGGLE_LOCK, L"Lock meter position");
     AppendMenuW(m, MF_STRING, RESTORE_METER, L"Restore meter to screen");
+    AppendMenuW(m, MF_STRING | (cfg.bluetooth ? MF_CHECKED : 0), TOGGLE_BLUETOOTH, L"Bluetooth rate");
+    AppendMenuW(m, MF_STRING, DIGITAL_PRESET, L"Digital bar preset");
     AppendMenuW(m, MF_STRING, COMPACT_PRESET, L"Compact text-only preset");
     AppendMenuW(m, MF_STRING | (!cfg.transparent ? MF_CHECKED : 0), TOGGLE_TRANSPARENT, L"Show background");
     AppendMenuW(m, MF_STRING | (cfg.miniGraph ? MF_CHECKED : 0), TOGGLE_GRAPH, L"Mini activity graph");
@@ -1591,7 +1776,6 @@ LRESULT CALLBACK WidgetProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         PAINTSTRUCT ps;
         BeginPaint(w, &ps);
         EndPaint(w, &ps);
-        renderWidget();
         return 0;
     }
     case WM_ERASEBKGND:
@@ -1643,6 +1827,13 @@ LRESULT CALLBACK MainProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_ERASEBKGND:
         return 1;
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX: {
+        HDC dc = reinterpret_cast<HDC>(wp);
+        SetTextColor(dc, cfg.light ? RGB(24,34,52) : RGB(229,243,250));
+        SetBkColor(dc, cfg.light ? RGB(250,252,255) : RGB(23,40,56));
+        return reinterpret_cast<LRESULT>(editBrush);
+    }
     case WM_DRAWITEM:
         drawButton((DRAWITEMSTRUCT *)lp);
         return TRUE;
@@ -1663,13 +1854,27 @@ LRESULT CALLBACK MainProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             }
         }
         return 0;
+    case ACTIVATE_APP:
+        bringMain();
+        return 0;
+    case QUIT_APP:
+        quitting = true;
+        DestroyWindow(w);
+        return 0;
+    case WM_DPICHANGED: {
+        auto *r = reinterpret_cast<RECT *>(lp);
+        SetWindowPos(w, nullptr, r->left, r->top, r->right-r->left, r->bottom-r->top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        rebuildControls();
+        return 0;
+    }
     case WM_SIZE:
         if (wp != SIZE_MINIMIZED && mainWindow)
             rebuildControls();
         return 0;
     case WM_GETMINMAXINFO: {
         auto *mm = (MINMAXINFO *)lp;
-        mm->ptMinTrackSize = {px(1030), px(720)};
+        mm->ptMinTrackSize = {720, 480};
         return 0;
     }
     case WM_MOUSEWHEEL:
@@ -1703,6 +1908,7 @@ LRESULT CALLBACK MainProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         DestroyWindow(w);
         return 0;
     case WM_DESTROY:
+        bluetoothMeter.shutdown();
         KillTimer(w, 1);
         KillTimer(w, 2);
         saveSettings();
@@ -1729,9 +1935,11 @@ LRESULT CALLBACK MainProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR commandLine, int show) {
     instance = h;
     (void)commandLine;
+    bool quitExisting = false;
     int argc = 0;
     LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; argv && i < argc; ++i) {
+        if (wcscmp(argv[i], L"--quit") == 0) quitExisting = true;
         if (wcscmp(argv[i], L"--background") == 0)
             backgroundLaunch = true;
         if (wcscmp(argv[i], L"--show-dashboard") == 0)
@@ -1741,16 +1949,27 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR commandLine, int show) {
         LocalFree(argv);
     HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\NetPulse.1.0.SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        HWND old = FindWindowW(L"NetPulse.Main", nullptr);
-        if (old && !backgroundLaunch) {
-            ShowWindow(old, SW_RESTORE);
-            SetForegroundWindow(old);
+        HWND old = nullptr;
+        for (int attempt = 0; attempt < 60 && !old; ++attempt) {
+            old = FindWindowW(L"NetPulse.Main", nullptr);
+            if (!old) Sleep(50);
+        }
+        if (old && quitExisting) PostMessageW(old, QUIT_APP, 0, 0);
+        else if (old && (!backgroundLaunch || requestDashboard)) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(old, &pid);
+            AllowSetForegroundWindow(pid);
+            PostMessageW(old, ACTIVATE_APP, 0, 0);
+        } else if (!old && !backgroundLaunch && !quitExisting) {
+            MessageBoxW(nullptr, L"NetPulse is starting or an earlier instance is unresponsive. Try again shortly.",
+                        APP, MB_ICONWARNING);
         }
         if (mutex)
             CloseHandle(mutex);
         return 0;
     }
-    SetProcessDPIAware();
+    if (quitExisting) { if (mutex) CloseHandle(mutex); return 0; }
+    (void)show;
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     WSADATA ws;
     WSAStartup(MAKEWORD(2, 2), &ws);
@@ -1775,10 +1994,14 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR commandLine, int show) {
     usagePath = dataDir + L"\\usage.csv";
     bool hadSettings = GetFileAttributesW(settingsPath.c_str()) != INVALID_FILE_ATTRIBUTES;
     bool upgradeSettings = hadSettings && iniInt(L"settingsVersion", 0) < 2;
+    bool v2Upgrade = hadSettings && iniInt(L"settingsVersion", 0) == 2;
     firstRun = !hadSettings || upgradeSettings;
     if (upgradeSettings)
         CopyFileW(settingsPath.c_str(), (settingsPath + L".v1-backup").c_str(), TRUE);
+    if (v2Upgrade)
+        CopyFileW(settingsPath.c_str(), (settingsPath + L".v2-backup").c_str(), TRUE);
     loadSettings();
+    if (v2Upgrade) cfg.widget = true;
     // Startup always restores the saved meter, while leaving the dashboard hidden.
     if (backgroundLaunch)
         cfg.widget = true;
@@ -1819,12 +2042,13 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR commandLine, int show) {
     DWMNCRENDERINGPOLICY noFrame = DWMNCRP_DISABLED;
     DwmSetWindowAttribute(widgetWindow, DWMWA_NCRENDERING_POLICY, &noFrame, sizeof(noFrame));
     applyWidget(true);
+    if (cfg.bluetooth && !backgroundLaunch) bluetoothMeter.start();
     addTray();
     poll();
     rebuildControls();
     if (np::shouldShowDashboard(backgroundLaunch, requestDashboard, firstRun, cfg.startHidden, trayReady,
                                 false))
-        ShowWindow(mainWindow, show);
+        bringMain();
     UpdateWindow(mainWindow);
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -1834,6 +2058,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR commandLine, int show) {
         }
     }
     DeleteObject(uiFont);
+    if (editBrush) DeleteObject(editBrush);
     GdiplusShutdown(gdiToken);
     WSACleanup();
     CoUninitialize();

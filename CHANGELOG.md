@@ -1,3 +1,12 @@
+# NetPulse 2.0.0
+
+* Redesigned dashboard with digital floating-bar and compact transparent presets.
+* Added exact physical dimensions, numeric text sizing, and current size display.
+* Fixed hidden-dashboard activation on repeat manual launch.
+* Added optional outgoing Bluetooth traffic measurement for Sony WH-1000XM6.
+* Added settings backup, regression tests and native Windows checks.
+* Reduced unnecessary meter repaint and hidden adapter-detail polling.
+* Preserved startup approval on upgrades and made startup opt-in on fresh installations.
 # NetPulse 1.1.0
 
 * Replaced color-key transparency with a premultiplied-alpha layered window.

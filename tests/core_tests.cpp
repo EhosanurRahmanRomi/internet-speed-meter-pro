@@ -1,4 +1,5 @@
 #include "../src/core.h"
+#include "../src/bluetooth_core.h"
 #include "../src/widget_model.h"
 #include <cassert>
 #include <iostream>
@@ -63,7 +64,38 @@ int main() {
                        "20,-1,22\r\n2026-09-21,xx,4\r\n2026-09-22,18446744073709551616,1\r\n");
     assert(rows.size() == 1 && rows.begin()->second.up == 456);
     assert(np::parseUsage(np::usageCSV(rows)).begin()->second.down == 123);
+    auto exact = np::widgetLayout(100, 17, true, false, 3, 0, 305, 23, 3, true);
+    assert(exact.width == 305 && exact.height == 23 && exact.fieldWidth == 93);
+    auto tiny = np::widgetLayout(100, 17, true, true, 24, 8, 12, 8, 3, true);
+    assert(tiny.width == 12 && tiny.height == 8 && tiny.fieldWidth >= 0);
+    assert(np::shouldShowDashboard(false, false, false, true, false, false));
+    const np::BluetoothAddress address{1,2,3,4,5,6};
+    np::BluetoothTraffic bt(address, 9);
+    auto packet = [](unsigned device, uint8_t endpoint, uint8_t type, uint8_t info,
+                     std::vector<uint8_t> body) {
+        std::vector<uint8_t> p(27, 0);
+        p[0] = 27; p[16] = info; p[19] = uint8_t(device); p[21] = endpoint; p[22] = type;
+        p[23] = uint8_t(body.size());
+        p.insert(p.end(), body.begin(), body.end());
+        return p;
+    };
+    auto accept = [&](const auto &p) { return bt.accept(p.data(), p.size()); };
+    assert(accept(packet(9, 2, 3, 0, {0x42,0,3,0,7,8,9})) == 0);
+    assert(accept(packet(9, 0x81, 1, 1, {3,11,0,0x42,0,1,2,3,4,5,6,1,0})) == 0);
+    assert(bt.connected());
+    assert(accept(packet(8, 2, 3, 0, {0x42,0,3,0,7,8,9})) == 0);
+    assert(accept(packet(9, 0x82, 3, 1, {0x42,0,3,0,7,8,9})) == 0);
+    assert(accept(packet(9, 2, 3, 0, {0x43,0,3,0,7,8,9})) == 0);
+    assert(accept(packet(9, 2, 3, 0, {0x42,0,3,0,7})) == 0);
+    assert(accept(packet(9, 2, 3, 0, {8,9})) == 3);
+    assert(accept(packet(9, 2, 3, 0, {0x42,0x20,3,0,7,8,9})) == 3);
+    assert(accept(packet(9, 0x81, 1, 1, {5,4,0,0x42,0,0x13})) == 0);
+    assert(!bt.connected());
+    assert(accept(packet(9, 2, 3, 0, {0x42,0,3,0,7,8,9})) == 0);
+    auto malformed = packet(9, 2, 3, 0, {1,2});
+    malformed[23] = 200;
+    assert(accept(malformed) == 0);
     std::cout
         << "All core tests passed: rates, resets, reconnects, gaps, adapter changes, units, billing "
-           "cycles, CSV validation, automatic byte units, compact sizing, borders, startup decisions.\n";
+           "cycles, CSV validation, automatic byte units, compact sizing, borders, startup decisions, exact pixels, Bluetooth device/handle filtering.\n";
 }

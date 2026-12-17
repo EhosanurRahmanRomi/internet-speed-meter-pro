@@ -1,0 +1,4 @@
+/build/
+/build-msvc/
+*.res
+*.o
