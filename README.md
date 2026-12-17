@@ -1,39 +1,68 @@
 # NetPulse 2.0.1
 
-A lightweight native Windows 10/11 x64 monitor for live download and upload, optional Bluetooth traffic, and local data history.
+NetPulse shows live download and upload speeds in a small, always-on-top meter for Windows 10 and 11 (x64). Add a third reading for traffic sent to a Sony WH-1000XM6 over Bluetooth.
 
-## Floating meter
+[**Download the Windows installer**](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases/latest/download/NetPulse-Setup.exe) · [Release notes and checksums](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases/tag/v2.0.1) · [Build from source](#source-and-build)
 
-- Open Customize > Meter & units to change the font, text size (8–56 physical pixels), units, layout or preset. Click Apply text size after entering a value.
-- Open Customize > Size & colors for opacity, padding, borders and custom dimensions. Enable Exact dimensions to use the specified physical width and height. Zero fits the content automatically. Small exact sizes can clip text.
-- Choose the classic rectangular bar with 35% background opacity or the compact transparent preset. Background opacity is adjustable from 0–100% independently of the text. Drag to move; double-click to open the dashboard.
-- Always-on-top, click-through, position lock and recovery are available in settings and the tray.
+![NetPulse floating meter showing download, upload and Bluetooth traffic](docs/images/floating-meter.png)
+
+## Install or upgrade
+
+1. If NetPulse is running, right-click its tray icon and choose **Quit NetPulse**.
+2. Run `NetPulse-Setup.exe`. Select **Start with Windows** if you want the meter and tray icon at sign-in.
+3. Open NetPulse from the Start menu. Double-click the meter or tray icon to return to the dashboard.
+
+The Windows installer and executable are unsigned. Compare a download with the SHA-256 checksums published with its release. The two ZIP files in the repository root contain the older 1.1 release.
+
+## Customize the meter
+
+Right-click the tray icon and choose **Classic rectangular bar preset** for a borderless rectangle with 35% background opacity. Choose **Compact text-only preset** for a transparent overlay.
+
+| To change | Where to go |
+| --- | --- |
+| Font and layout | **Customize → Meter & units**. Enter a text size from 8 to 56 pixels and select **Apply text size**. |
+| Background opacity | **Customize → Size & colors**. Turn on **Show background** and select 0–100%. Text stays at full opacity. |
+| Width and height | **Customize → Size & colors**. Enter pixel dimensions, enable **Exact dimensions** and select **Apply size**. Set either value to 0 to fit the content. Very small frames can clip text. |
+| Position | Drag the meter, then use **Lock meter position** in the tray menu. Choose **Restore meter to screen** to recover a hidden or offscreen bar. |
+| Refresh rate | **Customize → Startup & app**. Choose an interval from 250 to 3,000 ms. |
+
+<details>
+<summary>View the size and opacity controls</summary>
+
+![Size and colors panel with 35 percent background opacity, three pixels of padding and automatic sizing](docs/images/size-and-colors.png)
+
+</details>
 
 ## Bluetooth traffic
 
-Enable Show Bluetooth rate in Customize > Bluetooth. The optional, separately installed USBPcap utility and driver are needed for a compatible USB Bluetooth radio. Restart after installing the driver if necessary. Start capture, approve the Windows prompt if requested, reconnect the Sony WH-1000XM6, then play audio.
+1. Pair the WH-1000XM6 in Windows. Bluetooth monitoring requires a compatible USB Bluetooth radio and a separate [USBPcap installation](https://desowin.org/usbpcap/). Restart Windows if the driver installer requests it.
+2. In **Customize → Bluetooth**, turn on **Show Bluetooth rate**. Approve the capture prompt if Windows displays one.
+3. Reconnect the headset once capture starts, then play audio. NetPulse uses the connection event to identify the headset. A dash means a live measurement is unavailable.
 
-The reading measures outgoing HCI ACL payload in kbps for the identified headset. It includes protocol overhead and other ACL traffic to that device. A dash means a reading is unavailable. Codec selection and encoded bitrate are separate from actual transfer rate.
+**BT** shows the outgoing Bluetooth ACL payload in kilobits per second, including protocol overhead and other traffic on the headset connection. Use the audio driver's status panel to check the active codec and its encoding bitrate. NetPulse measures traffic and leaves codec selection to the driver.
 
-Capture is opt-in, starts on manual launch if enabled, and stops when disabled or when NetPulse exits. A sign-in launch starts the network meter quietly; start Bluetooth capture when desired. Packet files are never written by NetPulse.
+With the option enabled, opening NetPulse manually starts capture. After automatic sign-in launch, use **Start Bluetooth capture**. Turning the option off or quitting the app stops capture. NetPulse processes packets in memory and saves no packet files.
+
+<details>
+<summary>View a live WH-1000XM6 reading</summary>
+
+![NetPulse showing 975 kbps of outgoing traffic to a WH-1000XM6 during playback](docs/images/bluetooth-rate.png)
+
+</details>
 
 ## Dashboard and usage
 
-Live network rates and activity graph, peak/session statistics, adapter selection, history, CSV export, budget alerts, adjustable 250–3000 ms refresh, and light/dark themes. The network monitor uses local Windows counters with no ads, account, telemetry or network probes.
+The dashboard plots activity, reports peak and session totals, and lets you choose an adapter. **Data usage** shows daily history, a monthly budget and CSV export. The network meter reads Windows adapter counters, including local transfers, while monitoring is active.
 
-Settings and daily usage are stored in the current user's local application data. Closing the dashboard hides it to the tray. A second launch brings it back, and Quit NetPulse exits.
-
-## Installation
-
-Run the 2.0.1 installer after quitting NetPulse. Existing usage data is preserved. Settings from 1.1 are backed up; the bar is restored and ordinary manual launch opens the dashboard. Startup is optional and off for fresh installations. Upgrades preserve existing Windows startup approval unless the user explicitly selects startup in setup. The executable and installer are unsigned.
-
-[Download the latest Windows installer](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases/latest/download/NetPulse-Setup.exe) · [Release notes and SHA-256](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases/tag/v2.0.1).
+Settings and daily totals live in `%LOCALAPPDATA%\NetPulse`. Upgrades preserve usage history. By default, closing the dashboard hides it to the tray.
 
 ## Source and build
 
-On Windows install Visual Studio with Desktop development with C++, CMake 3.20+ and optionally NSIS 3. Run **build-windows.cmd**. For Linux cross-compilation install MinGW-w64 and optionally NSIS, then run **build-mingw.sh**.
+- **Windows** — Install Visual Studio with the **Desktop development with C++** workload and CMake 3.20 or newer. Run [build-windows.cmd](build-windows.cmd) to build the app and run the core tests.
+- **Linux** — Install MinGW-w64 and run `bash build-mingw.sh` to cross-compile the Windows executable.
+- **Installer** — With NSIS 3 on your PATH, the build scripts also produce `build/NetPulse-Setup.exe`.
 
-The current binary was built with Zig 0.15.2, C++17 and NSIS 3.13. Core tests are in tests/core_tests.cpp. See [Validation](VALIDATION.md) for actual verification and remaining checks.
+The current binary was built with Zig 0.15.2, C++17 and NSIS 3.13. See the [core tests](tests/core_tests.cpp), [Windows validation results](VALIDATION.md) and [changelog](CHANGELOG.md).
 
 - src/main.cpp - Windows dashboard, meter, networking and settings
 - src/core.h - rate calculation and usage history
@@ -42,6 +71,6 @@ The current binary was built with Zig 0.15.2, C++17 and NSIS 3.13. Core tests ar
 - src/bluetooth_win.cpp - optional capture worker
 - installer.nsi - Windows installer
 
-References: [Windows counters](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getiftable2), [layered window API](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-updatelayeredwindow), [USBPcap source](https://github.com/desowin/usbpcap/tree/8dac53227813839841cdd21d0247f6d2fd9e1380).
+API references include [Windows counters](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getiftable2), [layered window API](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-updatelayeredwindow), [USBPcap source](https://github.com/desowin/usbpcap/tree/8dac53227813839841cdd21d0247f6d2fd9e1380).
 
 [MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)

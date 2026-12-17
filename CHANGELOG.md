@@ -4,6 +4,7 @@
 - Background opacity can vary from zero to 100 percent while text stays legible.
 - Fixed unnecessary CPU usage by the USBPcap helper and restricted radio discovery to enabled physical devices.
 - Validated live Bluetooth transfer measurements on a Windows PC after reboot.
+
 # NetPulse 2.0.0
 
 * Redesigned dashboard with digital floating-bar and compact transparent presets.
@@ -13,6 +14,7 @@
 * Added settings backup, regression tests and native Windows checks.
 * Reduced unnecessary meter repaint and hidden adapter-detail polling.
 * Preserved startup approval on upgrades and made startup opt-in on fresh installations.
+
 # NetPulse 1.1.0
 
 * Replaced color-key transparency with a premultiplied-alpha layered window.
