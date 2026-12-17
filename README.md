@@ -27,7 +27,7 @@ Settings and daily usage are stored in the current user's local application data
 
 Run the 2.0 installer after quitting NetPulse. Existing usage data is preserved. Settings from 1.1 are backed up; the bar is restored and ordinary manual launch opens the dashboard. Startup is optional and off for fresh installations. Upgrades preserve existing Windows startup approval unless the user explicitly selects startup in setup. The executable and installer are unsigned.
 
-Earlier releases are available on [GitHub Releases](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases).
+[Download the latest Windows installer](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases/latest/download/NetPulse-Setup.exe) · [Release notes and SHA-256](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases/tag/v2.0.0).
 
 ## Source and build
 
