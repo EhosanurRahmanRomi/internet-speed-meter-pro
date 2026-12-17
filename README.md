@@ -1,8 +1,8 @@
-# NetPulse 2.0.1
+# NetPulse 2.1.0
 
 NetPulse shows live download and upload speeds in a small, always-on-top meter for Windows 10 and 11 (x64). Add a third reading for traffic sent to a Sony WH-1000XM6 over Bluetooth.
 
-[**Download the Windows installer**](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases/latest/download/NetPulse-Setup.exe) · [Release notes and checksums](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases/tag/v2.0.1) · [Build from source](#source-and-build)
+[**Download the Windows installer**](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases/latest/download/NetPulse-Setup.exe) · [Release notes and checksums](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases/tag/v2.1.0) · [Build from source](#source-and-build)
 
 ![NetPulse floating meter showing download, upload and Bluetooth traffic](docs/images/floating-meter.png)
 
@@ -16,20 +16,27 @@ The Windows installer and executable are unsigned. Compare a download with the S
 
 ## Customize the meter
 
-Right-click the tray icon and choose **Classic rectangular bar preset** for a borderless rectangle with 35% background opacity. Choose **Compact text-only preset** for a transparent overlay.
+Right-click the meter or tray icon and choose **Customize text**. Drag the size slider, enter **8–72 px**, or use the **−** and **+** buttons. Every valid change updates the bar and saves automatically. The right-click menu also has **Larger text** and **Smaller text**.
+
+![The Text panel with live preview, font family, size and opacity sliders, color swatches and style controls](docs/images/text-settings.png)
+
+The preview shows the current readings and the bar's physical dimensions. Large previews scale down to fit the panel. If the frame cuts off a reading, choose **Fit bar to text**. Both **Classic rectangular bar** and **Compact text-only** preserve your text choices.
 
 | To change | Where to go |
 | --- | --- |
-| Font and layout | **Customize → Meter & units**. Enter a text size from 8 to 56 pixels and select **Apply text size**. |
-| Background opacity | **Customize → Size & colors**. Turn on **Show background** and select 0–100%. Text stays at full opacity. |
-| Width and height | **Customize → Size & colors**. Enter pixel dimensions, enable **Exact dimensions** and select **Apply size**. Set either value to 0 to fit the content. Very small frames can clip text. |
+| Font and style | **Customize → Text**. Choose an installed font, then toggle bold, italic, underline or shadow. Some fonts have limited styles. |
+| Text color | **Text**. Pick a swatch or click the hex color button for the Windows color picker. |
+| Text opacity | **Text**. Adjust the readings and arrows together from 10% to 100%. |
+| Layout and spacing | **Meter & units** switches between horizontal and stacked. **Text** remembers separate 0–32 px gaps for each layout. |
+| Background opacity | **Customize → Frame & colors**. Turn on **Show background** and select 0–100%. Text retains its own opacity. |
+| Width and height | **Customize → Frame & colors**. Enter pixel dimensions, enable **Exact dimensions** and select **Apply size**. Set either value to 0 to fit the content. Very small frames can clip text. |
 | Position | Drag the meter, then use **Lock meter position** in the tray menu. Choose **Restore meter to screen** to recover a hidden or offscreen bar. |
 | Refresh rate | **Customize → Startup & app**. Choose an interval from 250 to 3,000 ms. |
 
 <details>
 <summary>View the size and opacity controls</summary>
 
-![Size and colors panel with 35 percent background opacity, three pixels of padding and automatic sizing](docs/images/size-and-colors.png)
+![Frame and colors panel with 35 percent background opacity, three pixels of padding and automatic sizing](docs/images/size-and-colors.png)
 
 </details>
 

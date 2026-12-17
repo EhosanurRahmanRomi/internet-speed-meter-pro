@@ -7,7 +7,7 @@ InstallDir "$LOCALAPPDATA\Programs\NetPulse"
 InstallDirRegKey HKCU "Software\NetPulse" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-BrandingText "NetPulse 2.0.1 | Network speed and data usage"
+BrandingText "NetPulse 2.1.0 | Network speed and data usage"
 !define MUI_ICON "assets\netpulse.ico"
 !define MUI_UNICON "assets\netpulse.ico"
 !define MUI_ABORTWARNING
@@ -61,7 +61,7 @@ Section "NetPulse (required)" SEC_MAIN
  CreateShortcut "$DESKTOP\NetPulse.lnk" "$INSTDIR\NetPulse.exe" "--show-dashboard"
  WriteRegStr HKCU "Software\NetPulse" "InstallDir" "$INSTDIR"
  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NetPulse" "DisplayName" "NetPulse"
- WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NetPulse" "DisplayVersion" "2.0.1"
+ WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NetPulse" "DisplayVersion" "2.1.0"
  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NetPulse" "DisplayIcon" "$INSTDIR\NetPulse.exe"
  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NetPulse" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NetPulse" "InstallLocation" "$INSTDIR"

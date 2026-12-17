@@ -1,4 +1,4 @@
-// NetPulse 2.0.1 | Native Windows network monitor | MIT license
+// NetPulse 2.1.0 | Native Windows network monitor | MIT license
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -37,7 +37,7 @@ constexpr wchar_t APP[] = L"NetPulse";
 constexpr UINT TRAY = WM_APP + 1;
 constexpr UINT ACTIVATE_APP = WM_APP + 2;
 constexpr UINT QUIT_APP = WM_APP + 3;
-constexpr int MIN_FONT = 8, MAX_FONT = 56, MAX_FRAME_WIDTH = 1400, MAX_FRAME_HEIGHT = 600;
+constexpr int MIN_FONT = 8, MAX_FONT = 72, MAX_FRAME_WIDTH = 1400, MAX_FRAME_HEIGHT = 600;
 struct Settings {
     bool light = false, widget = true, topmost = true, transparent = false, clickThrough = false,
          locked = false;
@@ -45,7 +45,9 @@ struct Settings {
     bool bluetooth = false, exactSize = false;
     int interval = 1000, unit = np::AutoBytes, fontSize = 12, backgroundOpacity = 35, historySeconds = 120,
         resetDay = 1;
-    int settingsVersion = 4, borderWidth = 0, padding = 3, frameWidth = 0, frameHeight = 0;
+    bool italic = false, underline = false, shadow = false;
+    int textOpacity = 100, columnGap = 10, rowGap = 0;
+    int settingsVersion = 5, borderWidth = 0, padding = 3, frameWidth = 0, frameHeight = 0;
     int widgetX = INT_MIN, widgetY = INT_MIN;
     double capGiB = 0;
     COLORREF download = RGB(59, 211, 178), upload = RGB(163, 143, 255), background = RGB(19, 24, 35),
@@ -70,8 +72,10 @@ HICON appIcon = nullptr;
 UINT taskbarCreated = 0;
 float dpiScale = 1;
 float layoutWidth = 0, layoutHeight = 0;
-int page = 0, settingsTab = 0, historyOffset = 0;
-bool quitting = false, paused = false, saveFailed = false, trayReady = false;
+constexpr int textTab = 4;
+int page = 0, settingsTab = textTab, historyOffset = 0;
+bool quitting = false, paused = false, trayReady = false;
+bool settingsFailed = false, usageFailed = false, movingWidget = false;
 wstring dataDir, settingsPath, usagePath;
 DWORD counterError = 0;
 std::vector<Adapter> adapters;
@@ -118,7 +122,7 @@ float windowScale(HWND window) {
 }
 void updateLayoutSize(RECT bounds) {
     const float native = windowScale(mainWindow);
-    dpiScale = std::max(.35f, std::min({native, bounds.right / 940.f, bounds.bottom / 620.f}));
+    dpiScale = std::max(.35f, std::min({native, bounds.right / 940.f, bounds.bottom / 650.f}));
     layoutWidth = bounds.right / dpiScale;
     layoutHeight = bounds.bottom / dpiScale;
 }
@@ -274,7 +278,7 @@ bool writeAtomic(const wstring &path, const void *bytes, size_t size) {
 }
 void saveUsage() {
     auto s = np::usageCSV(usage);
-    saveFailed = !writeAtomic(usagePath, s.data(), s.size());
+    usageFailed = !writeAtomic(usagePath, s.data(), s.size());
     lastSave = GetTickCount64();
 }
 wstring ini(const wchar_t *key, const wchar_t *def) {
@@ -295,6 +299,12 @@ void loadSettings() {
     cfg.locked = iniInt(L"locked", 0);
     cfg.horizontal = iniInt(L"horizontal", 1);
     cfg.bold = iniInt(L"bold", 0);
+    cfg.italic = iniInt(L"italic", 0);
+    cfg.underline = iniInt(L"underline", 0);
+    cfg.shadow = iniInt(L"shadow", 0);
+    cfg.textOpacity = std::clamp(iniInt(L"textOpacity", 100), 10, 100);
+    cfg.columnGap = std::clamp(iniInt(L"columnGap", 10), 0, 32);
+    cfg.rowGap = std::clamp(iniInt(L"rowGap", 0), 0, 32);
     cfg.miniGraph = iniInt(L"miniGraph", 0);
     cfg.closeToTray = iniInt(L"closeToTray", 1);
     cfg.startHidden = iniInt(L"settingsVersion", 0) >= 3 && iniInt(L"startHidden", 0);
@@ -359,6 +369,12 @@ void saveSettings() {
     WRITE(locked);
     WRITE(horizontal);
     WRITE(bold);
+    WRITE(italic);
+    WRITE(underline);
+    WRITE(shadow);
+    WRITE(textOpacity);
+    WRITE(columnGap);
+    WRITE(rowGap);
     WRITE(miniGraph);
     WRITE(closeToTray);
     WRITE(startHidden);
@@ -381,8 +397,7 @@ void saveSettings() {
     WRITE(text);
 #undef WRITE
     auto content = L"\ufeff" + s.str();
-    if (!writeAtomic(settingsPath, content.data(), content.size() * sizeof(wchar_t)))
-        saveFailed = true;
+    settingsFailed = !writeAtomic(settingsPath, content.data(), content.size() * sizeof(wchar_t));
     WritePrivateProfileStringW(nullptr, nullptr, nullptr, settingsPath.c_str());
 }
 bool startupEnabled() {
@@ -659,6 +674,10 @@ void metric(Graphics &g, float x, float y, float w, const wchar_t *label, const 
     text(g, value, x + 20, y + 43, w - 32, 42, 29, t.fg, true);
     text(g, sub, x + 20, y + 91, w - 32, 19, 11, t.muted);
 }
+void drawTextPreview(Graphics &g, float x, float y, float width);
+constexpr int textSizes[] = {10, 12, 14, 16, 20, 24};
+constexpr COLORREF swatches[] = {RGB(255,255,255), RGB(59,211,178), RGB(112,194,255),
+                                 RGB(189,163,255), RGB(255,204,102), RGB(255,134,154), RGB(19,24,35)};
 void drawMain(Graphics &g, int width, int height) {
     g.SetSmoothingMode(SmoothingModeAntiAlias);
     g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
@@ -676,7 +695,7 @@ void drawMain(Graphics &g, int width, int height) {
     g.DrawLines(&pulse, mark, int(std::size(mark)));
     text(g, L"NetPulse", 70, 24, 125, 32, 21, t.fg, true);
     text(g, L"NETWORK MONITOR", 23, 78, 160, 24, 9, t.muted, true);
-    text(g, L"NetPulse 2.0.1", 23, h - 50, 165, 22, 11, t.muted);
+    text(g, L"NetPulse 2.1.0", 23, h - 50, 165, 22, 11, t.muted);
     float x = 232, cw = w - 264;
     const wchar_t *titles[] = {L"Live network", L"Data usage", L"Network adapters",
                                L"Settings", L"About NetPulse"};
@@ -785,9 +804,25 @@ void drawMain(Graphics &g, int width, int height) {
         float sy = 165, half = (cw - 18) / 2;
         roundRect(g, x, sy, half, h - sy - 67, 12, t.card, t.border);
         roundRect(g, x + half + 18, sy, half, h - sy - 67, 12, t.card, t.border);
-        if (settingsTab == 0) {
-            text(g, L"TYPE & UNITS", x + 20, sy + 13, half - 40, 24, 11, t.muted, true);
-            text(g, L"Font family and size (px)", x + 20, sy + 45, half - 40, 22, 12, t.fg);
+        if (settingsTab == textTab) {
+            float left = x + 20, right = x + half + 38, sw = half - 40;
+            text(g, L"TYPOGRAPHY", left, sy + 13, sw, 24, 11, t.muted, true);
+            text(g, L"Font family", left, sy + 46, sw, 22, 12, t.fg);
+            text(g, L"Text size", left, sy + 110, sw, 22, 12, t.fg);
+            text(g, L"8 – 72 px", left, sy + 110, sw, 22, 11, t.muted, false, StringAlignmentFar);
+            text(g, L"Style", left, sy + 263, sw, 22, 12, t.fg);
+            text(g, cfg.horizontal ? L"Space between readings" : L"Space between rows",
+                 left, sy + 350, sw - 110, 26, 12, t.fg);
+            text(g, L"LIVE PREVIEW", right, sy + 13, sw, 24, 11, t.muted, true);
+            drawTextPreview(g, right, sy + 46, sw);
+            text(g, L"Text color", right, sy + 178, sw - 122, 30, 12, t.fg);
+            text(g, L"Text opacity", right, sy + 267, sw - 122, 26, 12, t.fg);
+            text(g, L"Background opacity is under Frame & colors.", right, sy + 328, sw, 20, 11, t.muted);
+            text(g, L"Use ↑ and ↓ in the size box for 1 px steps.", left, sy + 383, sw, 21, 11, t.muted);
+        } else if (settingsTab == 0) {
+            text(g, L"LAYOUT & UNITS", x + 20, sy + 13, half - 40, 24, 11, t.muted, true);
+            text(g, cfg.font + L"   ·   " + std::to_wstring(cfg.fontSize) + L" px", x + 20, sy + 49,
+                 half - 40, 22, 13, t.fg, true);
             text(g, L"Speed units", x + 20, sy + 151, half - 40, 22, 12, t.fg);
             text(g, L"Layout", x + 20, sy + 215, half - 40, 22, 12, t.fg);
             float rx = x + half + 38;
@@ -811,7 +846,7 @@ void drawMain(Graphics &g, int width, int height) {
             text(g, L"Space around the text", rx, sy + 125, half - 40, 22, 12, t.fg);
             text(g, L"Width in pixels (0 = fit content)", rx, sy + 199, half - 40, 22, 12, t.fg);
             text(g, L"Height in pixels (0 = fit content)", rx, sy + 272, half - 40, 22, 12, t.fg);
-            text(g, cfg.exactSize ? L"Small exact frames can clip text." : L"Fit mode leaves enough space for all readings.",
+            text(g, cfg.exactSize ? L"Small exact frames can clip text." : L"Change font size on the Text tab.",
                  rx, sy + 383, half - 40, 21, 10,
                  t.muted);
         } else if (settingsTab == 3) {
@@ -841,11 +876,13 @@ void drawMain(Graphics &g, int width, int height) {
             text(g, L"Keep the portable executable in a permanent folder.", x + 20, sy + 341, half - 40, 21,
                  10, t.muted);
         }
-        text(g, L"Appearance changes apply immediately and are saved automatically.", x, h - 51, cw - 180, 25,
-             11, t.muted);
+        const wchar_t *hint = settingsTab == textTab ? L"Text changes apply immediately and save automatically."
+                                                    : L"Use the Text tab to adjust the size of the readings.";
+        text(g, settingsFailed ? L"Could not save settings." : hint, x, h - 49, cw - 180, 30, 11,
+             settingsFailed ? Color(255, 139, 132) : t.muted);
     } else {
         roundRect(g, x, 113, cw, 226, 12, t.card, t.border);
-        text(g, L"NetPulse 2.0.1", x + 25, 132, cw - 50, 44, 30, t.fg, true);
+        text(g, L"NetPulse 2.1.0", x + 25, 132, cw - 50, 44, 30, t.fg, true);
         text(g, L"Live network and Bluetooth traffic", x + 25, 178, cw - 50, 28, 16, t.accent, true);
         text(g, L"Live network traffic, an adjustable desktop meter, and local usage history.", x + 25, 224,
              cw - 50, 25, 13, t.fg);
@@ -866,6 +903,7 @@ void drawMain(Graphics &g, int width, int height) {
              x + 23, 505, cw - 46, 25, 12, t.muted);
     }
     if (page != 3) {
+        bool saveFailed = settingsFailed || usageFailed;
         wstring foot = widgetError  ? L"Meter rendering error: " + std::to_wstring(widgetError)
                        : saveFailed ? L"Storage error: recent changes could not be saved."
                        : counterError
@@ -889,8 +927,8 @@ enum IDs {
     REFRESH_ADAPTERS,
     TAB_WIDGET = 230,
     TAB_APP,
-    FONT_PICK,
-    FONT_SIZE,
+    EDIT_TEXT,
+    FONT_FAMILY,
     UNIT,
     LAYOUT,
     COLOR_DOWN,
@@ -935,8 +973,20 @@ enum IDs {
     USBPCAP_HELP,
     TOGGLE_EXACT,
     FONT_PIXELS,
-    APPLY_FONT,
-    DIGITAL_PRESET
+    TEXT_OPACITY,
+    DIGITAL_PRESET,
+    TAB_TEXT,
+    FONT_SMALLER,
+    FONT_LARGER,
+    TOGGLE_ITALIC,
+    TOGGLE_UNDERLINE,
+    TOGGLE_SHADOW,
+    FIELD_GAP,
+    FIT_TEXT,
+    SIZE_SLIDER,
+    ALPHA_SLIDER,
+    FONT_PRESET = 320,
+    SWATCH = 330
 };
 void rebuildControls();
 void applyWidget(bool place);
@@ -965,6 +1015,8 @@ HWND control(int id, const wchar_t *cls, const wstring &label, float x, float y,
     SendMessageW(c, WM_SETFONT, (WPARAM)uiFont, TRUE);
     if (wcscmp(cls, L"BUTTON") == 0)
         SetWindowTheme(c, L"", L"");
+    if (wcscmp(cls, L"COMBOBOX") == 0)
+        SetWindowTheme(c, cfg.light ? L"Explorer" : L"DarkMode_Explorer", nullptr);
     controls.push_back({c, id});
     return c;
 }
@@ -972,13 +1024,45 @@ void button(int id, const wstring &label, float x, float y, float w, float h = 3
     control(id, L"BUTTON", label, x, y, w, h, BS_OWNERDRAW);
 }
 void combo(int id, const std::vector<wstring> &options, int index, float x, float y, float w) {
-    HWND c = control(id, L"COMBOBOX", L"", x, y, w, 250, CBS_DROPDOWNLIST | WS_VSCROLL);
+    HWND c = control(id, L"COMBOBOX", L"", x, y, w, 250,
+                     CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL);
+    SendMessageW(c, CB_SETITEMHEIGHT, -1, px(21));
+    SendMessageW(c, CB_SETITEMHEIGHT, 0, px(23));
     for (auto &s : options)
         SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)s.c_str());
     SendMessageW(c, CB_SETCURSEL, std::max(0, index), 0);
 }
+void slider(int id, const wchar_t *label, int low, int high, int value, float x, float y, float width) {
+    HWND track = control(id, TRACKBAR_CLASSW, label, x, y, width, 27, TBS_HORZ | TBS_NOTICKS | TBS_BOTH);
+    SendMessageW(track, TBM_SETRANGE, FALSE, MAKELPARAM(low, high));
+    SendMessageW(track, TBM_SETPOS, TRUE, value);
+    SendMessageW(track, TBM_SETPAGESIZE, 0, 5);
+}
 void toggle(int id, const wchar_t *label, bool value, float x, float y, float w) {
     button(id, wstring(value ? L"●  " : L"○  ") + label + (value ? L"    On" : L"    Off"), x, y, w, 31);
+}
+// Enumerate installed scalable fonts once, when the text editor first opens.
+const std::vector<wstring> &meterFonts() {
+    static const auto fonts = [] {
+        std::vector<wstring> result;
+        InstalledFontCollection installed;
+        int count = installed.GetFamilyCount(), found = 0;
+        if (count > 0) {
+            std::vector<FontFamily> families(count);
+            installed.GetFamilies(count, families.data(), &found);
+            for (int i = 0; i < found; ++i) {
+                wchar_t name[LF_FACESIZE]{};
+                if (families[i].GetFamilyName(name) == Ok && name[0] && name[0] != L'@' &&
+                    families[i].IsStyleAvailable(FontStyleRegular))
+                    result.emplace_back(name);
+            }
+        }
+        if (result.empty()) result.emplace_back(L"Segoe UI");
+        std::sort(result.begin(), result.end());
+        result.erase(std::unique(result.begin(), result.end()), result.end());
+        return result;
+    }();
+    return fonts;
 }
 void rebuildControls() {
     if (rebuildingControls || !mainWindow)
@@ -1034,19 +1118,52 @@ void rebuildControls() {
         button(NEWER, L"Previous", x + cw - 194, h - 81, 96);
     }
     if (page == 3) {
-        float tab = std::min(146.f, (cw - 30) / 4);
-        button(TAB_WIDGET, L"Meter & units", x, 113, tab, 36);
-        button(TAB_FRAME, L"Size & colors", x + tab + 10, 113, tab, 36);
-        button(TAB_BLUETOOTH, L"Bluetooth", x + 2 * (tab + 10), 113, tab, 36);
-        button(TAB_APP, L"Startup & app", x + 3 * (tab + 10), 113, tab, 36);
+        float tab = (cw - 40) / 5;
+        button(TAB_TEXT, L"Text", x, 113, tab, 36);
+        button(TAB_WIDGET, L"Meter & units", x + tab + 10, 113, tab, 36);
+        button(TAB_FRAME, L"Frame & colors", x + 2 * (tab + 10), 113, tab, 36);
+        button(TAB_BLUETOOTH, L"Bluetooth", x + 3 * (tab + 10), 113, tab, 36);
+        button(TAB_APP, L"Startup & app", x + 4 * (tab + 10), 113, tab, 36);
         button(RESET_DEFAULTS, L"Reset appearance", x + cw - 158, h - 49, 158, 30);
         float sy = 165, half = (cw - 18) / 2, left = x + 20, right = x + half + 38, sw = half - 40;
-        if (settingsTab == 0) {
-            button(FONT_PICK, cfg.font, left, sy + 74, sw * .58f, 32);
-            control(FONT_PIXELS, L"EDIT", std::to_wstring(cfg.fontSize), left + sw * .58f + 8, sy + 75,
-                    sw * .42f - 8, 30, WS_BORDER | ES_NUMBER | ES_AUTOHSCROLL);
+        if (settingsTab == textTab) {
+            const auto &fonts = meterFonts();
+            auto selected = std::find(fonts.begin(), fonts.end(), cfg.font);
+            combo(FONT_FAMILY, fonts, int(selected - fonts.begin()), left, sy + 73, sw);
+            if (selected == fonts.end()) {
+                HWND box = GetDlgItem(mainWindow, FONT_FAMILY);
+                auto index = SendMessageW(box, CB_ADDSTRING, 0, (LPARAM)cfg.font.c_str());
+                SendMessageW(box, CB_SETCURSEL, index, 0);
+            }
+            button(FONT_SMALLER, L"−", left, sy + 139, 48, 35);
+            control(FONT_PIXELS, L"EDIT", std::to_wstring(cfg.fontSize), left + 56, sy + 146,
+                    sw - 112, 22, WS_BORDER | ES_CENTER | ES_NUMBER | ES_AUTOHSCROLL);
             SendDlgItemMessageW(mainWindow, FONT_PIXELS, EM_SETLIMITTEXT, 2, 0);
-            button(APPLY_FONT, L"Apply text size", left, sy + 111, sw, 30);
+            button(FONT_LARGER, L"+", left + sw - 48, sy + 139, 48, 35);
+            slider(SIZE_SLIDER, L"Text size in pixels", MIN_FONT, MAX_FONT, cfg.fontSize, left, sy + 182, sw);
+            float step = (sw + 6) / std::size(textSizes);
+            for (int i = 0; i < int(std::size(textSizes)); ++i)
+                button(FONT_PRESET + i, std::to_wstring(textSizes[i]), left + step * i, sy + 219, step - 6, 30);
+            float style = (sw + 6) / 4;
+            button(TOGGLE_BOLD, L"Bold", left, sy + 290, style - 6, 34);
+            button(TOGGLE_ITALIC, L"Italic", left + style, sy + 290, style - 6, 34);
+            button(TOGGLE_UNDERLINE, L"Underline", left + style * 2, sy + 290, style - 6, 34);
+            button(TOGGLE_SHADOW, L"Shadow", left + style * 3, sy + 290, style - 6, 34);
+            std::vector<wstring> gaps, opacity;
+            for (int n = 0; n <= 32; ++n) gaps.push_back(std::to_wstring(n) + L" px");
+            for (int n = 10; n <= 100; ++n) opacity.push_back(std::to_wstring(n) + L"%");
+            combo(FIELD_GAP, gaps, cfg.horizontal ? cfg.columnGap : cfg.rowGap, left + sw - 104, sy + 352, 104);
+            button(COLOR_TEXT, hexColor(cfg.text), right + sw - 114, sy + 178, 114, 30);
+            float chip = (sw + 8) / std::size(swatches);
+            for (int i = 0; i < int(std::size(swatches)); ++i)
+                button(SWATCH + i, hexColor(swatches[i]), right + chip * i, sy + 219, chip - 8, 31);
+            combo(TEXT_OPACITY, opacity, cfg.textOpacity - 10, right + sw - 114, sy + 269, 114);
+            slider(ALPHA_SLIDER, L"Text opacity in percent", 10, 100, cfg.textOpacity, right, sy + 298, sw);
+            button(FIT_TEXT, L"Fit bar to text", right, sy + 366, (sw - 10) / 2, 34);
+            button(SHOW_WIDGET, cfg.widget ? L"Hide meter" : L"Show meter", right + (sw + 10) / 2,
+                   sy + 366, (sw - 10) / 2, 34);
+        } else if (settingsTab == 0) {
+            button(EDIT_TEXT, L"Edit text size, font and color", left, sy + 83, sw);
             auto chosen = std::find(unitChoices.begin(), unitChoices.end(), cfg.unit);
             combo(UNIT,
                   {L"Auto bytes: B/s → KB/s → MB/s → GB/s", L"B/s (bytes per second)", L"KB/s", L"MB/s",
@@ -1055,9 +1172,8 @@ void rebuildControls() {
                   int(chosen - unitChoices.begin()), left, sy + 179, sw);
             combo(LAYOUT, {L"Stacked", L"Horizontal"}, cfg.horizontal ? 1 : 0, left,
                   sy + 241, sw);
-            toggle(TOGGLE_BOLD, L"Bold font", cfg.bold, left, sy + 287, sw);
-            toggle(SHOW_WIDGET, L"Show floating meter", cfg.widget, left, sy + 325, sw);
-            button(COMPACT_PRESET, L"Use compact, text-only meter", left, sy + 369, sw);
+            toggle(SHOW_WIDGET, L"Show floating meter", cfg.widget, left, sy + 297, sw);
+            button(COMPACT_PRESET, L"Use compact, text-only meter", left, sy + 349, sw);
             toggle(TOGGLE_GRAPH, L"Mini activity graph", cfg.miniGraph, right, sy + 56, sw);
             toggle(TOGGLE_TOP, L"Always on top", cfg.topmost, right, sy + 98, sw);
             toggle(TOGGLE_LOCK, L"Lock meter position", cfg.locked, right, sy + 140, sw);
@@ -1139,6 +1255,46 @@ void rebuildControls() {
     }
     rebuildingControls = false;
 }
+// The native trackbar handles keyboard input, mouse capture and accessibility.
+LRESULT drawSlider(NMCUSTOMDRAW *draw) {
+    if (draw->dwDrawStage != CDDS_PREPAINT) return CDRF_DODEFAULT;
+    HWND track = draw->hdr.hwndFrom;
+    RECT bounds{}, thumb{};
+    GetClientRect(track, &bounds);
+    SendMessageW(track, TBM_GETTHUMBRECT, 0, (LPARAM)&thumb);
+    float width = bounds.right / dpiScale, middle = bounds.bottom / (2 * dpiScale);
+    float center = (thumb.left + thumb.right) / (2 * dpiScale);
+    center = std::clamp(center, 7.f, width - 7.f);
+    Graphics g(draw->hdc);
+    auto t = theme();
+    g.Clear(t.card);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.ScaleTransform(dpiScale, dpiScale);
+    roundRect(g, 6, middle - 2, width - 12, 4, 2, t.border);
+    roundRect(g, 6, middle - 2, center - 6, 4, 2, t.accent);
+    if (GetFocus() == track)
+        roundRect(g, center - 7, middle - 9, 14, 18, 7, t.selected, t.accent);
+    roundRect(g, center - 6, middle - 6, 12, 12, 6, t.accent);
+    return CDRF_SKIPDEFAULT;
+}
+void drawChoice(DRAWITEMSTRUCT *d) {
+    if (d->itemID == UINT(-1)) return;
+    const auto &r = d->rcItem;
+    LRESULT len = SendMessageW(d->hwndItem, CB_GETLBTEXTLEN, d->itemID, 0);
+    if (len < 0) return;
+    wstring title(size_t(len) + 1, L'\0');
+    SendMessageW(d->hwndItem, CB_GETLBTEXT, d->itemID, (LPARAM)title.data());
+    title.resize(size_t(len));
+    auto t = theme();
+    bool selected = (d->itemState & ODS_SELECTED) != 0;
+    Graphics g(d->hDC);
+    g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
+    g.ScaleTransform(dpiScale, dpiScale);
+    float x = r.left / dpiScale, y = r.top / dpiScale;
+    float w = (r.right - r.left) / dpiScale, h = (r.bottom - r.top) / dpiScale;
+    fill(g, x, y, w, h, selected ? t.selected : t.card);
+    text(g, title, x + 6, y, w - 10, h, 12, selected ? t.accent : t.fg);
+}
 void drawButton(DRAWITEMSTRUCT *d) {
     Graphics g(d->hDC);
     g.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -1149,22 +1305,37 @@ void drawButton(DRAWITEMSTRUCT *d) {
           h = (d->rcItem.bottom - d->rcItem.top) / dpiScale;
     bool nav = d->CtlID >= NAV && d->CtlID < NAV + 5,
          selected = nav ? (d->CtlID - NAV == UINT(page))
-                        : (d->CtlID == TAB_WIDGET && settingsTab == 0) ||
+                        : (d->CtlID == TAB_TEXT && settingsTab == textTab) ||
+                              (d->CtlID == TOGGLE_BOLD && cfg.bold) ||
+                              (d->CtlID == TOGGLE_ITALIC && cfg.italic) ||
+                              (d->CtlID == TOGGLE_UNDERLINE && cfg.underline) ||
+                              (d->CtlID == TOGGLE_SHADOW && cfg.shadow) ||
+                              (d->CtlID >= FONT_PRESET && d->CtlID < FONT_PRESET + std::size(textSizes) &&
+                               cfg.fontSize == textSizes[d->CtlID - FONT_PRESET]) ||
+                              (d->CtlID == TAB_WIDGET && settingsTab == 0) ||
                               (d->CtlID == TAB_APP && settingsTab == 1) ||
                               (d->CtlID == TAB_FRAME && settingsTab == 2) ||
                               (d->CtlID == TAB_BLUETOOTH && settingsTab == 3);
-    Color background = nav ? t.side : t.bg;
-    fill(g, 0, 0, w, h, background);
+    bool tab = d->CtlID == TAB_TEXT || d->CtlID == TAB_WIDGET || d->CtlID == TAB_FRAME ||
+               d->CtlID == TAB_BLUETOOTH || d->CtlID == TAB_APP;
+    g.Clear(nav ? t.side : page == 3 && !tab && d->CtlID != RESET_DEFAULTS ? t.card : t.bg);
     roundRect(g, 0, 0, w - 1, h - 1, 7,
               selected                        ? t.selected
               : (d->itemState & ODS_SELECTED) ? t.border
               : nav                           ? t.side
                                               : t.card,
-              nav ? Color(0, 0, 0, 0) : t.border);
+              nav ? Color(0, 0, 0, 0) : selected ? t.accent : t.border);
     wchar_t label[260];
     GetWindowTextW(d->hwndItem, label, 260);
     Color fg = selected ? t.accent : t.fg;
-    if ((d->CtlID >= COLOR_DOWN && d->CtlID <= COLOR_TEXT) || d->CtlID == COLOR_BORDER) {
+    if (d->CtlID >= SWATCH && d->CtlID < SWATCH + std::size(swatches)) {
+        COLORREF color = swatches[d->CtlID - SWATCH];
+        if (color == cfg.text)
+            roundRect(g, 1, 1, w - 3, h - 3, 6, t.accent);
+        roundRect(g, 4, 4, w - 9, h - 9, 4, col(color), t.border);
+    } else if (d->CtlID == FONT_SMALLER || d->CtlID == FONT_LARGER) {
+        text(g, label, 0, 0, w, h, 19, t.accent, true, StringAlignmentCenter);
+    } else if ((d->CtlID >= COLOR_DOWN && d->CtlID <= COLOR_TEXT) || d->CtlID == COLOR_BORDER) {
         COLORREF colors[] = {cfg.download, cfg.upload, cfg.background, cfg.text};
         fg = col(d->CtlID == COLOR_BORDER ? cfg.borderColor : colors[d->CtlID - COLOR_DOWN]);
         roundRect(g, 9, 9, 12, 12, 3, fg, t.border);
@@ -1173,7 +1344,7 @@ void drawButton(DRAWITEMSTRUCT *d) {
     } else
         text(g, label, nav ? 15 : 8, 0, w - (nav ? 22 : 16), h, nav ? 13 : 11, fg, selected,
              nav ? StringAlignmentNear : StringAlignmentCenter);
-    if (d->itemState & ODS_FOCUS) {
+    if ((d->itemState & ODS_FOCUS) && !(d->itemState & ODS_NOFOCUSRECT)) {
         Pen p(t.accent);
         g.DrawRectangle(&p, 3.f, 3.f, w - 7, h - 7);
     }
@@ -1222,19 +1393,82 @@ void resetBaselines() {
     current = {};
     samples.clear();
 }
+void updateTextSize(int size, bool typing = false, bool dragging = false) {
+    const int next = std::clamp(size, MIN_FONT, MAX_FONT);
+    if (cfg.fontSize != next) {
+        cfg.fontSize = next;
+        if (!dragging)
+            SendDlgItemMessageW(mainWindow, SIZE_SLIDER, TBM_SETPOS, TRUE, next);
+        renderWidget();
+        if (!dragging) saveSettings();
+        InvalidateRect(mainWindow, nullptr, FALSE);
+        for (int i = 0; i < int(std::size(textSizes)); ++i)
+            if (HWND button = GetDlgItem(mainWindow, FONT_PRESET + i))
+                InvalidateRect(button, nullptr, FALSE);
+    }
+    // Preserve the caret and partially typed digits. Never rebuild the editor on EN_CHANGE.
+    if (!typing && GetDlgItem(mainWindow, FONT_PIXELS))
+        SetDlgItemInt(mainWindow, FONT_PIXELS, cfg.fontSize, FALSE);
+}
+void editTextSize(bool commit) {
+    BOOL valid = FALSE;
+    UINT value = GetDlgItemInt(mainWindow, FONT_PIXELS, &valid, FALSE);
+    if (valid && value >= MIN_FONT && value <= MAX_FONT)
+        updateTextSize(int(value), !commit);
+    else if (commit)
+        updateTextSize(valid ? int(value) : cfg.fontSize);
+}
+void scrollText(int id, HWND track, int reason) {
+    if (rebuildingControls || (id != SIZE_SLIDER && id != ALPHA_SLIDER)) return;
+    int value = int(SendMessageW(track, TBM_GETPOS, 0, 0));
+    bool dragging = reason == TB_THUMBTRACK;
+    if (id == SIZE_SLIDER) {
+        updateTextSize(value, false, dragging);
+    } else if (cfg.textOpacity != value) {
+        cfg.textOpacity = std::clamp(value, 10, 100);
+        SendDlgItemMessageW(mainWindow, TEXT_OPACITY, CB_SETCURSEL, cfg.textOpacity - 10, 0);
+        renderWidget();
+        InvalidateRect(mainWindow, nullptr, FALSE);
+        if (!dragging) saveSettings();
+    }
+    // Avoid synchronous settings writes on every pixel of a mouse drag.
+    if (reason == TB_ENDTRACK) {
+        saveSettings();
+        InvalidateRect(mainWindow, nullptr, FALSE);
+    }
+}
 void command(int id, int notification) {
     if (rebuildingControls)
         return;
     if (id >= NAV && id < NAV + 5) {
         page = id - NAV;
         if (page == 2) refreshDetails();
+        if (page == 3) settingsTab = textTab;
         historyOffset = 0;
         rebuildControls();
         return;
     }
     auto selection = [&](int n) { return int(SendDlgItemMessageW(mainWindow, n, CB_GETCURSEL, 0, 0)); };
-    if (id == CAP_EDIT || id == DAY_EDIT || id == FRAME_WIDTH || id == FRAME_HEIGHT || id == FONT_PIXELS)
+    if (id == FONT_PIXELS) {
+        if (notification == EN_CHANGE || notification == EN_KILLFOCUS)
+            editTextSize(notification == EN_KILLFOCUS);
         return;
+    }
+    if (id == FONT_SMALLER || id == FONT_LARGER) {
+        updateTextSize(cfg.fontSize + (id == FONT_LARGER ? 1 : -1));
+        return;
+    }
+    if (id >= FONT_PRESET && id < FONT_PRESET + int(std::size(textSizes))) {
+        updateTextSize(textSizes[id - FONT_PRESET]);
+        return;
+    }
+    if (id == CAP_EDIT || id == DAY_EDIT || id == FRAME_WIDTH || id == FRAME_HEIGHT)
+        return;
+    bool fromPalette = id >= SWATCH && id < SWATCH + int(std::size(swatches));
+    if (fromPalette) {
+        cfg.text = swatches[id - SWATCH];
+        id = COLOR_TEXT;
+    }
     switch (id) {
     case PAUSE:
         paused = !paused;
@@ -1246,6 +1480,10 @@ void command(int id, int notification) {
     case OPEN_SETTINGS:
         page = 3;
         settingsTab = 1;
+        break;
+    case TAB_TEXT:
+    case EDIT_TEXT:
+        settingsTab = textTab;
         break;
     case TAB_WIDGET:
         settingsTab = 0;
@@ -1298,35 +1536,36 @@ void command(int id, int notification) {
             resetBaselines();
         }
         break;
-    case FONT_PICK: {
-        LOGFONTW lf{};
-        lf.lfHeight = -cfg.fontSize;
-        lf.lfWeight = cfg.bold ? FW_BOLD : FW_NORMAL;
-        wcsncpy_s(lf.lfFaceName, cfg.font.c_str(), _TRUNCATE);
-        CHOOSEFONTW cf{};
-        cf.lStructSize = sizeof(cf);
-        cf.hwndOwner = mainWindow;
-        cf.lpLogFont = &lf;
-        cf.Flags = CF_SCREENFONTS | CF_INITTOLOGFONTSTRUCT | CF_LIMITSIZE;
-        cf.nSizeMin = 6;
-        cf.nSizeMax = 42;
-        if (ChooseFontW(&cf)) {
-            cfg.font = lf.lfFaceName;
-            cfg.fontSize = std::clamp(int(std::round(std::abs(lf.lfHeight))), MIN_FONT, MAX_FONT);
-            cfg.bold = lf.lfWeight >= FW_BOLD;
-        }
+    case FONT_FAMILY: {
+        if (notification != CBN_SELCHANGE) return;
+        int i = selection(id);
+        const auto &fonts = meterFonts();
+        if (i < 0 || i >= int(fonts.size())) return;
+        cfg.font = fonts[i];
         break;
     }
-    case APPLY_FONT: {
-        BOOL valid = FALSE;
-        UINT size = GetDlgItemInt(mainWindow, FONT_PIXELS, &valid, FALSE);
-        if (!valid || size < MIN_FONT || size > MAX_FONT) {
-            MessageBoxW(mainWindow, L"Choose a text size from 8 to 56 pixels.", APP, MB_ICONWARNING);
-            return;
-        }
-        cfg.fontSize = int(size);
+    case TEXT_OPACITY:
+        if (notification != CBN_SELCHANGE) return;
+        cfg.textOpacity = std::clamp(selection(id) + 10, 10, 100);
+        SendDlgItemMessageW(mainWindow, ALPHA_SLIDER, TBM_SETPOS, TRUE, cfg.textOpacity);
         break;
-    }
+    case FIELD_GAP:
+        if (notification != CBN_SELCHANGE) return;
+        (cfg.horizontal ? cfg.columnGap : cfg.rowGap) = std::clamp(selection(id), 0, 32);
+        break;
+    case TOGGLE_ITALIC:
+        cfg.italic = !cfg.italic;
+        break;
+    case TOGGLE_UNDERLINE:
+        cfg.underline = !cfg.underline;
+        break;
+    case TOGGLE_SHADOW:
+        cfg.shadow = !cfg.shadow;
+        break;
+    case FIT_TEXT:
+        cfg.frameWidth = cfg.frameHeight = 0;
+        cfg.exactSize = false;
+        break;
     case UNIT:
         if (notification != CBN_SELCHANGE)
             return;
@@ -1377,9 +1616,6 @@ void command(int id, int notification) {
         cfg.widget = true;
         cfg.transparent = id == COMPACT_PRESET;
         cfg.horizontal = true;
-        cfg.font = L"Segoe UI";
-        cfg.fontSize = 12;
-        cfg.bold = false;
         cfg.miniGraph = false;
         cfg.borderWidth = 0;
         cfg.padding = 3;
@@ -1417,7 +1653,7 @@ void command(int id, int notification) {
         chooseColor(cfg.background);
         break;
     case COLOR_TEXT:
-        chooseColor(cfg.text);
+        if (!fromPalette) chooseColor(cfg.text);
         break;
     case TOGGLE_BOLD:
         cfg.bold = !cfg.bold;
@@ -1468,6 +1704,12 @@ void command(int id, int notification) {
         cfg.font = defaults.font;
         cfg.fontSize = defaults.fontSize;
         cfg.bold = defaults.bold;
+        cfg.italic = defaults.italic;
+        cfg.underline = defaults.underline;
+        cfg.shadow = defaults.shadow;
+        cfg.textOpacity = defaults.textOpacity;
+        cfg.columnGap = defaults.columnGap;
+        cfg.rowGap = defaults.rowGap;
         cfg.horizontal = defaults.horizontal;
         cfg.miniGraph = false;
         cfg.unit = np::AutoBytes;
@@ -1544,29 +1786,65 @@ void command(int id, int notification) {
     default:
         return;
     }
-    saveSettings();
+    // Keep the native font/opacity drop-down alive while arrow keys or type-ahead
+    // move through its choices. Focus and text input should survive each preview.
+    if (id == FONT_FAMILY || id == TEXT_OPACITY || id == FIELD_GAP ||
+        id == TOGGLE_BOLD || id == TOGGLE_ITALIC || id == TOGGLE_UNDERLINE || id == TOGGLE_SHADOW ||
+        id == FIT_TEXT || id == COLOR_TEXT) {
+        renderWidget();
+        saveSettings();
+        if (id == COLOR_TEXT) {
+            SetDlgItemTextW(mainWindow, COLOR_TEXT, hexColor(cfg.text).c_str());
+            for (int i = 0; i < int(std::size(swatches)); ++i)
+                if (HWND swatch = GetDlgItem(mainWindow, SWATCH + i))
+                    InvalidateRect(swatch, nullptr, FALSE);
+        }
+        InvalidateRect(mainWindow, nullptr, FALSE);
+        if (HWND active = GetDlgItem(mainWindow, id))
+            InvalidateRect(active, nullptr, FALSE);
+        return;
+    }
     applyWidget();
+    saveSettings();
     rebuildControls();
     BOOL dark = !cfg.light;
     DwmSetWindowAttribute(mainWindow, 20, &dark, sizeof(dark));
 }
+// Both the meter and its preview must measure and draw the same font in physical pixels.
+struct MeterFont {
+    FontFamily family{cfg.font.c_str()};
+    const bool missing = family.GetLastStatus() != Ok;
+    const FontFamily *face = missing ? FontFamily::GenericSansSerif() : &family;
+    int requested = (cfg.bold ? FontStyleBold : 0) | (cfg.italic ? FontStyleItalic : 0);
+    int availableStyle() const {
+        for (int style : {requested, requested & FontStyleBold, requested & FontStyleItalic,
+                          int(FontStyleRegular), int(FontStyleBold), int(FontStyleItalic)})
+            if (face->IsStyleAvailable(style)) return style;
+        return FontStyleRegular;
+    }
+    int style = availableStyle();
+    Font font{face, float(cfg.fontSize), style | (cfg.underline ? FontStyleUnderline : 0), UnitPixel};
+};
 struct WidgetMetrics {
     np::WidgetLayout layout;
     float arrowWidth;
+    bool limitedStyle, missingFont;
 };
 WidgetMetrics measureWidget() {
     Bitmap scratch(1, 1, PixelFormat32bppPARGB);
     Graphics g(&scratch);
-    FontFamily family(cfg.font.c_str());
-    Font font(family.GetLastStatus() == Ok ? &family : FontFamily::GenericSansSerif(), float(cfg.fontSize),
-              cfg.bold ? FontStyleBold : FontStyleRegular, UnitPixel);
+    MeterFont meter;
+    auto &font = meter.font;
     StringFormat format(StringFormat::GenericTypographic());
     format.SetFormatFlags(format.GetFormatFlags() | StringFormatFlagsNoWrap |
                           StringFormatFlagsMeasureTrailingSpaces);
+    g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
     auto measure = [&](const wstring &value) {
         RectF bounds;
         g.MeasureString(value.c_str(), int(value.size()), &font, PointF(0, 0), &format, &bounds);
-        return std::ceil(bounds.Width) + 2.f;
+        // Reserve a little overhang for slanted glyphs and the one-pixel shadow.
+        return std::ceil(bounds.Width) + 2.f + (cfg.italic ? std::ceil(cfg.fontSize * .14f) : 0.f) +
+               (cfg.shadow ? 1.f : 0.f);
     };
     float numberWidth =
         std::max(measure(np::speed(current.down, cfg.unit)), measure(np::speed(current.up, cfg.unit)));
@@ -1582,9 +1860,11 @@ WidgetMetrics measureWidget() {
         arrow = std::max(arrow, measure(L"BT"));
         numberWidth = std::max({numberWidth, measure(L"8888 kbps"), measure(bluetoothReading())});
     }
-    return {np::widgetLayout(numberWidth + arrow + 4, font.GetHeight(&g) + 2, cfg.horizontal, cfg.miniGraph,
-                             cfg.padding, cfg.borderWidth, cfg.frameWidth, cfg.frameHeight, cfg.bluetooth ? 3 : 2, cfg.exactSize),
-            arrow};
+    return {np::widgetLayout(numberWidth + arrow + 4, font.GetHeight(&g) + (cfg.shadow ? 4 : 2),
+                             cfg.horizontal, cfg.miniGraph, cfg.padding, cfg.borderWidth,
+                             cfg.frameWidth, cfg.frameHeight, cfg.bluetooth ? 3 : 2,
+                             cfg.exactSize, cfg.columnGap, cfg.rowGap),
+            arrow, meter.style != meter.requested, meter.missing};
 }
 void clampWidget(int &x, int &y, SIZE size) {
     x = std::clamp(x, -1000000, 1000000);
@@ -1605,7 +1885,7 @@ void drawWidget(Graphics &g, const WidgetMetrics &m) {
     g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
     const auto &l = m.layout;
     if (!cfg.transparent)
-        fill(g, 0, 0, l.width, l.height, col(cfg.background, np::backgroundAlpha(cfg.backgroundOpacity)));
+        fill(g, 0, 0, l.width, l.height, col(cfg.background, np::opacityAlpha(cfg.backgroundOpacity)));
     if (cfg.borderWidth > 0) {
         float b = std::min({float(cfg.borderWidth), l.width / 2, l.height / 2});
         fill(g, 0, 0, l.width, b, col(cfg.borderColor));
@@ -1613,28 +1893,63 @@ void drawWidget(Graphics &g, const WidgetMetrics &m) {
         fill(g, 0, b, b, l.height - 2 * b, col(cfg.borderColor));
         fill(g, l.width - b, b, b, l.height - 2 * b, col(cfg.borderColor));
     }
-    FontFamily family(cfg.font.c_str());
-    Font font(family.GetLastStatus() == Ok ? &family : FontFamily::GenericSansSerif(), float(cfg.fontSize),
-              cfg.bold ? FontStyleBold : FontStyleRegular, UnitPixel);
+    MeterFont meter;
+    auto &font = meter.font;
     StringFormat format(StringFormat::GenericTypographic());
     format.SetFormatFlags(format.GetFormatFlags() | StringFormatFlagsNoWrap);
     format.SetLineAlignment(StringAlignmentCenter);
     g.SetClip(RectF(l.inset, l.inset, l.width - 2 * l.inset, l.height - 2 * l.inset));
+    const BYTE alpha = np::opacityAlpha(cfg.textOpacity);
+    SolidBrush shade(Color(BYTE(alpha * 3 / 4), 0, 0, 0));
+    auto drawRun = [&](const wchar_t *s, RectF area, COLORREF color) {
+        if (cfg.shadow) {
+            RectF offset = area;
+            offset.Offset(1.f, 1.f);
+            g.DrawString(s, -1, &font, offset, &format, &shade);
+        }
+        SolidBrush brush(col(color, alpha));
+        g.DrawString(s, -1, &font, area, &format, &brush);
+    };
     auto line = [&](int index, const wchar_t *arrow, const wstring &number, COLORREF accent) {
         float x = l.inset + (cfg.horizontal ? index * (l.fieldWidth + l.columnGap) : 0);
-        float y = l.contentTop + (cfg.horizontal ? 0 : index * l.rowHeight);
+        float y = l.contentTop + (cfg.horizontal ? 0 : index * (l.rowHeight + l.rowGap));
         if (l.fieldWidth <= m.arrowWidth + 4) return;
-        SolidBrush icon(col(accent)), label(col(cfg.text));
-        g.DrawString(arrow, -1, &font, RectF(x, y, m.arrowWidth + 2, l.rowHeight), &format, &icon);
-        g.DrawString(number.c_str(), int(number.size()), &font,
-                     RectF(x + m.arrowWidth + 4, y, l.fieldWidth - m.arrowWidth - 4, l.rowHeight), &format,
-                     &label);
+        drawRun(arrow, RectF(x, y, m.arrowWidth + 2, l.rowHeight), accent);
+        drawRun(number.c_str(), RectF(x + m.arrowWidth + 4, y, l.fieldWidth - m.arrowWidth - 4, l.rowHeight),
+                cfg.text);
     };
     line(0, L"↓", np::speed(current.down, cfg.unit), cfg.download);
     line(1, L"↑", np::speed(current.up, cfg.unit), cfg.upload);
     if (cfg.bluetooth) line(2, L"BT", bluetoothReading(), RGB(99, 179, 255));
     if (cfg.miniGraph && l.graphY + 26 <= l.height - l.inset)
         drawGraph(g, l.inset, l.graphY, l.width - 2 * l.inset, 26, true);
+}
+void drawTextPreview(Graphics &g, float x, float y, float width) {
+    const auto m = measureWidget();
+    const auto &l = m.layout;
+    auto t = theme();
+    roundRect(g, x, y, width, 90, 8, cfg.light ? Color(187, 206, 223) : Color(48, 67, 91), t.border);
+    Bitmap preview(int(l.width), int(l.height), PixelFormat32bppPARGB);
+    if (preview.GetLastStatus() == Ok) {
+        {
+            Graphics canvas(&preview);
+            drawWidget(canvas, m);
+        }
+        float scale = std::min({1.f / dpiScale, (width - 16) / l.width, 76.f / l.height});
+        float w = l.width * scale, h = l.height * scale;
+        float dx = std::round((x + (width - w) / 2) * dpiScale) / dpiScale;
+        float dy = std::round((y + (90 - h) / 2) * dpiScale) / dpiScale;
+        g.DrawImage(&preview, RectF(dx, dy, w, h));
+    }
+    wstring dimensions = std::to_wstring(int(l.width)) + L" × " + std::to_wstring(int(l.height)) + L" px";
+    bool reduced = l.width > (width - 16) * dpiScale || l.height > 76 * dpiScale;
+    wstring detail = l.clipped ? L"Clipped · use Fit bar to text" :
+                     m.missingFont ? L"Font unavailable · using fallback" :
+                     m.limitedStyle ? L"Font lacks this style" :
+                     !cfg.widget ? L"Meter hidden" :
+                     reduced ? L"Scaled preview" : L"Actual size";
+    text(g, detail, x, y + 96, width - 100, 22, 11, l.clipped ? t.accent : t.muted);
+    text(g, dimensions, x, y + 96, width, 22, 11, t.accent, true, StringAlignmentFar);
 }
 void renderWidget() {
     if (!widgetWindow || !cfg.widget)
@@ -1643,10 +1958,12 @@ void renderWidget() {
     SIZE size{LONG(m.layout.width), LONG(m.layout.height)};
     RECT rect;
     GetWindowRect(widgetWindow, &rect);
-    POINT destination{rect.left, rect.top};
-    int x = destination.x, y = destination.y;
+    // Expanding a font near the right edge may temporarily move the meter.
+    // Restore its preferred origin as it shrinks, without moving it during a drag.
+    int x = movingWidget || cfg.widgetX == INT_MIN ? rect.left : cfg.widgetX;
+    int y = movingWidget || cfg.widgetY == INT_MIN ? rect.top : cfg.widgetY;
     clampWidget(x, y, size);
-    destination = {x, y};
+    POINT destination{x, y};
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     info.bmiHeader.biWidth = size.cx;
@@ -1682,11 +1999,8 @@ void renderWidget() {
     DeleteObject(dib);
     DeleteDC(mem);
     ReleaseDC(nullptr, screen);
-    if (ok) {
+    if (ok)
         renderedSize = size;
-        cfg.widgetX = destination.x;
-        cfg.widgetY = destination.y;
-    }
 }
 void applyWidget(bool place) {
     if (!widgetWindow)
@@ -1703,15 +2017,13 @@ void applyWidget(bool place) {
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
         x = work.right - size.cx - px(16);
         y = work.bottom - size.cy - px(10);
-    } else if (!place) {
-        RECT rect;
-        GetWindowRect(widgetWindow, &rect);
-        x = rect.left;
-        y = rect.top;
+        place = true;
     }
     clampWidget(x, y, size);
-    cfg.widgetX = x;
-    cfg.widgetY = y;
+    if (place) {
+        cfg.widgetX = x;
+        cfg.widgetY = y;
+    }
     // No SetLayeredWindowAttributes: mixing it with UpdateLayeredWindow breaks alpha updates.
     SetWindowPos(widgetWindow, cfg.topmost ? HWND_TOPMOST : HWND_NOTOPMOST, x, y, size.cx, size.cy,
                  SWP_NOACTIVATE);
@@ -1721,6 +2033,9 @@ void applyWidget(bool place) {
 void trayMenu(HWND owner) {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, 400, L"Open NetPulse");
+    AppendMenuW(m, MF_STRING, 401, L"Customize text...");
+    AppendMenuW(m, MF_STRING | (cfg.fontSize == MAX_FONT ? MF_GRAYED : 0), FONT_LARGER, L"Larger text (+1 px)");
+    AppendMenuW(m, MF_STRING | (cfg.fontSize == MIN_FONT ? MF_GRAYED : 0), FONT_SMALLER, L"Smaller text (−1 px)");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING | (cfg.widget ? MF_CHECKED : 0), SHOW_WIDGET, L"Floating meter");
     AppendMenuW(m, MF_STRING | (paused ? MF_CHECKED : 0), PAUSE, L"Pause monitoring");
@@ -1734,7 +2049,6 @@ void trayMenu(HWND owner) {
     AppendMenuW(m, MF_STRING | (!cfg.transparent ? MF_CHECKED : 0), TOGGLE_TRANSPARENT, L"Show background");
     AppendMenuW(m, MF_STRING | (cfg.miniGraph ? MF_CHECKED : 0), TOGGLE_GRAPH, L"Mini activity graph");
     AppendMenuW(m, MF_STRING | (startupEnabled() ? MF_CHECKED : 0), TOGGLE_STARTUP, L"Start with Windows");
-    AppendMenuW(m, MF_STRING, 401, L"Customize...");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, EXIT_APP, L"Quit NetPulse");
     POINT pt;
@@ -1747,6 +2061,7 @@ void trayMenu(HWND owner) {
         bringMain();
     else if (c == 401) {
         page = 3;
+        settingsTab = textTab;
         rebuildControls();
         bringMain();
     } else if (c)
@@ -1796,7 +2111,11 @@ LRESULT CALLBACK WidgetProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CONTEXTMENU:
         trayMenu(w);
         return 0;
+    case WM_ENTERSIZEMOVE:
+        movingWidget = true;
+        return 0;
     case WM_EXITSIZEMOVE: {
+        movingWidget = false;
         RECT r;
         GetWindowRect(w, &r);
         cfg.widgetX = r.left;
@@ -1829,6 +2148,19 @@ LRESULT CALLBACK MainProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_ERASEBKGND:
         return 1;
+    case WM_NOTIFY: {
+        auto *hdr = reinterpret_cast<NMHDR *>(lp);
+        if (hdr->code == NM_CUSTOMDRAW && (hdr->idFrom == SIZE_SLIDER || hdr->idFrom == ALPHA_SLIDER))
+            return drawSlider(reinterpret_cast<NMCUSTOMDRAW *>(lp));
+        break;
+    }
+    case WM_HSCROLL:
+        if (lp) {
+            HWND track = reinterpret_cast<HWND>(lp);
+            scrollText(GetDlgCtrlID(track), track, LOWORD(wp));
+        }
+        return 0;
+    case WM_CTLCOLORSTATIC:
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX: {
         HDC dc = reinterpret_cast<HDC>(wp);
@@ -1836,9 +2168,14 @@ LRESULT CALLBACK MainProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         SetBkColor(dc, cfg.light ? RGB(250,252,255) : RGB(23,40,56));
         return reinterpret_cast<LRESULT>(editBrush);
     }
-    case WM_DRAWITEM:
-        drawButton((DRAWITEMSTRUCT *)lp);
+    case WM_DRAWITEM: {
+        auto *item = reinterpret_cast<DRAWITEMSTRUCT *>(lp);
+        if (item->CtlType == ODT_COMBOBOX)
+            drawChoice(item);
+        else
+            drawButton(item);
         return TRUE;
+    }
     case WM_COMMAND:
         command(LOWORD(wp), HIWORD(wp));
         return 0;
@@ -1977,7 +2314,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR commandLine, int show) {
     WSAStartup(MAKEWORD(2, 2), &ws);
     GdiplusStartupInput gi;
     GdiplusStartup(&gdiToken, &gi, nullptr);
-    INITCOMMONCONTROLSEX ic{sizeof(ic), ICC_STANDARD_CLASSES};
+    INITCOMMONCONTROLSEX ic{sizeof(ic), ICC_STANDARD_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&ic);
     HDC dc = GetDC(nullptr);
     dpiScale = GetDeviceCaps(dc, LOGPIXELSX) / 96.f;
@@ -1998,6 +2335,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR commandLine, int show) {
     bool upgradeSettings = hadSettings && iniInt(L"settingsVersion", 0) < 2;
     bool v2Upgrade = hadSettings && iniInt(L"settingsVersion", 0) == 2;
     bool v3Upgrade = hadSettings && iniInt(L"settingsVersion", 0) == 3;
+    bool v4Upgrade = hadSettings && iniInt(L"settingsVersion", 0) == 4;
     firstRun = !hadSettings || upgradeSettings;
     if (upgradeSettings)
         CopyFileW(settingsPath.c_str(), (settingsPath + L".v1-backup").c_str(), TRUE);
@@ -2005,6 +2343,8 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR commandLine, int show) {
         CopyFileW(settingsPath.c_str(), (settingsPath + L".v2-backup").c_str(), TRUE);
     if (v3Upgrade)
         CopyFileW(settingsPath.c_str(), (settingsPath + L".v3-backup").c_str(), TRUE);
+    if (v4Upgrade)
+        CopyFileW(settingsPath.c_str(), (settingsPath + L".v4-backup").c_str(), TRUE);
     loadSettings();
     if (v2Upgrade) cfg.widget = true;
     // Startup always restores the saved meter, while leaving the dashboard hidden.
@@ -2057,6 +2397,24 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR commandLine, int show) {
     UpdateWindow(mainWindow);
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if ((msg.message == WM_LBUTTONDOWN || msg.message == WM_KEYDOWN) && msg.hwnd &&
+            msg.hwnd == GetDlgItem(mainWindow, FONT_PIXELS)) {
+            // A click should let the user type over the existing two-digit value immediately.
+            if (msg.message == WM_LBUTTONDOWN && GetFocus() != msg.hwnd) {
+                SetFocus(msg.hwnd);
+                SendMessageW(msg.hwnd, EM_SETSEL, 0, -1);
+                continue;
+            }
+            if (msg.message == WM_KEYDOWN &&
+                (msg.wParam == VK_RETURN || msg.wParam == VK_UP || msg.wParam == VK_DOWN)) {
+                if (msg.wParam == VK_RETURN)
+                    editTextSize(true);
+                else
+                    updateTextSize(cfg.fontSize + (msg.wParam == VK_UP ? 1 : -1));
+                SendMessageW(msg.hwnd, EM_SETSEL, 0, -1);
+                continue;
+            }
+        }
         if (!IsDialogMessageW(mainWindow, &msg)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);

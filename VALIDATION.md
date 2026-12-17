@@ -1,5 +1,18 @@
 # NetPulse Windows validation
 
+## 2.1.0
+
+The release build used Zig 0.15.2 for Windows x64. The C++ tests passed with assertions enabled, including opacity conversion, automatic sizing, row and column gaps, graph placement and clipping.
+
+For the interactive regression checks, an isolated Windows build used a separate settings directory and window names with the capture worker disabled. The existing meter stayed running during testing. The app and preview used the same renderer.
+
+- At 125% display scaling, changing Segoe UI from 12 to 19 px resized the three-field bar from 284 × 18 to 419 × 28 physical pixels. Entering a partial first digit left the existing size intact.
+- Tested the size buttons, quick sizes, keyboard, slider drags, color swatches, opacity, font changes, all four style toggles, both layouts and both meter presets. The saved size, style, color, opacity and spacing survived an app restart.
+- Expanding to 72 px near the right edge and shrinking back to 12 px restored the previous position. **Fit bar to text** recovered a clipped 5 × 5 exact frame.
+- The text and background opacity settings changed independently. The new controls were inspected in both light and dark themes.
+
+The native checks covered one Windows system. Other DPI combinations, third-party fonts, a full Windows reboot and new Bluetooth playback were outside these checks. The binaries are unsigned.
+
 ## 2.0.1
 
 The x64 Windows build used Zig 0.15.2 and NSIS 3.13. The installed executable matched the release binary by SHA-256. The upgrade preserved the Windows startup preference and existing usage history.

@@ -1,3 +1,11 @@
+# NetPulse 2.1.0
+
+- The Text tab applies valid pixel sizes immediately and keeps the editor active while you type. Use 8–72 px, six quick sizes, a slider, plus and minus buttons, or the up and down arrow keys.
+- Right-click the floating meter or tray icon to resize the text or open the editor.
+- Choose an installed font, custom color, text opacity, bold, italic, underline, shadow and spacing. Horizontal and stacked layouts remember separate gaps.
+- Preview the current readings and recover from a clipped frame with **Fit bar to text**. Presets retain font preferences. A temporary size increase near the screen edge no longer displaces the bar when you shrink it again.
+- Back up version 4 settings locally before upgrading. Existing background opacity and the startup preference are preserved.
+
 # NetPulse 2.0.1
 
 - Restored the compact classic rectangular preset with Segoe UI, regular weight, no border and 35% background opacity.
