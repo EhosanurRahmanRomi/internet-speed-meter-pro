@@ -64,6 +64,8 @@ int main() {
                        "20,-1,22\r\n2026-09-21,xx,4\r\n2026-09-22,18446744073709551616,1\r\n");
     assert(rows.size() == 1 && rows.begin()->second.up == 456);
     assert(np::parseUsage(np::usageCSV(rows)).begin()->second.down == 123);
+    assert(np::backgroundAlpha(0) == 0 && np::backgroundAlpha(35) == 89);
+    assert(np::backgroundAlpha(100) == 255 && np::backgroundAlpha(-10) == 0);
     auto exact = np::widgetLayout(100, 17, true, false, 3, 0, 305, 23, 3, true);
     assert(exact.width == 305 && exact.height == 23 && exact.fieldWidth == 93);
     auto tiny = np::widgetLayout(100, 17, true, true, 24, 8, 12, 8, 3, true);

@@ -1,4 +1,4 @@
-// NetPulse 2.0.0 | Native Windows network monitor | MIT license
+// NetPulse 2.0.1 | Native Windows network monitor | MIT license
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -39,18 +39,18 @@ constexpr UINT ACTIVATE_APP = WM_APP + 2;
 constexpr UINT QUIT_APP = WM_APP + 3;
 constexpr int MIN_FONT = 8, MAX_FONT = 56, MAX_FRAME_WIDTH = 1400, MAX_FRAME_HEIGHT = 600;
 struct Settings {
-    bool light = false, widget = true, topmost = true, transparent = true, clickThrough = false,
+    bool light = false, widget = true, topmost = true, transparent = false, clickThrough = false,
          locked = false;
-    bool horizontal = true, bold = true, miniGraph = false, closeToTray = true, startHidden = false;
+    bool horizontal = true, bold = false, miniGraph = false, closeToTray = true, startHidden = false;
     bool bluetooth = false, exactSize = false;
-    int interval = 1000, unit = np::AutoBytes, fontSize = 14, opacity = 100, historySeconds = 120,
+    int interval = 1000, unit = np::AutoBytes, fontSize = 12, backgroundOpacity = 35, historySeconds = 120,
         resetDay = 1;
-    int settingsVersion = 3, borderWidth = 0, padding = 4, frameWidth = 0, frameHeight = 0;
+    int settingsVersion = 4, borderWidth = 0, padding = 3, frameWidth = 0, frameHeight = 0;
     int widgetX = INT_MIN, widgetY = INT_MIN;
     double capGiB = 0;
     COLORREF download = RGB(59, 211, 178), upload = RGB(163, 143, 255), background = RGB(19, 24, 35),
              text = RGB(229, 243, 250), borderColor = RGB(83, 122, 150);
-    wstring font = L"Consolas", adapter = L"auto";
+    wstring font = L"Segoe UI", adapter = L"auto";
 } cfg;
 struct Adapter {
     wstring id, name, description, ip, mac;
@@ -290,11 +290,11 @@ void loadSettings() {
     cfg.light = iniInt(L"light", 0);
     cfg.widget = iniInt(L"widget", 1);
     cfg.topmost = iniInt(L"topmost", 1);
-    cfg.transparent = iniInt(L"transparent", 1);
+    cfg.transparent = iniInt(L"transparent", 0);
     cfg.clickThrough = iniInt(L"clickThrough", 0);
     cfg.locked = iniInt(L"locked", 0);
-    cfg.horizontal = iniInt(L"horizontal", 0);
-    cfg.bold = iniInt(L"bold", 1);
+    cfg.horizontal = iniInt(L"horizontal", 1);
+    cfg.bold = iniInt(L"bold", 0);
     cfg.miniGraph = iniInt(L"miniGraph", 0);
     cfg.closeToTray = iniInt(L"closeToTray", 1);
     cfg.startHidden = iniInt(L"settingsVersion", 0) >= 3 && iniInt(L"startHidden", 0);
@@ -302,8 +302,8 @@ void loadSettings() {
     cfg.exactSize = iniInt(L"exactSize", 0);
     cfg.interval = std::clamp(iniInt(L"interval", 1000), 250, 3000);
     cfg.unit = std::clamp(iniInt(L"unit", np::AutoBytes), 0, int(np::GigaBytes));
-    cfg.fontSize = std::clamp(iniInt(L"fontSize", 14), MIN_FONT, MAX_FONT);
-    cfg.opacity = std::clamp(iniInt(L"opacity", 100), 20, 100);
+    cfg.fontSize = std::clamp(iniInt(L"fontSize", 12), MIN_FONT, MAX_FONT);
+    cfg.backgroundOpacity = std::clamp(iniInt(L"backgroundOpacity", iniInt(L"opacity", 35)), 0, 100);
     cfg.historySeconds = std::clamp(iniInt(L"historySeconds", 120), 30, 300);
     cfg.resetDay = std::clamp(iniInt(L"resetDay", 1), 1, 28);
     cfg.widgetX = iniInt(L"widgetX", INT_MIN);
@@ -315,7 +315,7 @@ void loadSettings() {
     cfg.borderColor = iniInt(L"borderColor", cfg.borderColor) & 0xffffff;
     // One-time migration addresses the user's 1.0 defaults; retain history,
     // adapter choice, font and colors. Future 1.1 launches respect saved choices.
-    if (iniInt(L"settingsVersion", 0) < 2) {
+    if (GetFileAttributesW(settingsPath.c_str()) != INVALID_FILE_ATTRIBUTES && iniInt(L"settingsVersion", 0) < 2) {
         cfg.unit = np::AutoBytes;
         cfg.transparent = true;
         cfg.miniGraph = false;
@@ -323,10 +323,10 @@ void loadSettings() {
         cfg.padding = 3;
         cfg.frameWidth = cfg.frameHeight = 0;
         cfg.startHidden = false;
-        cfg.opacity = 100;
+        cfg.backgroundOpacity = 35;
         cfg.widget = true;
     }
-    cfg.font = ini(L"font", L"Consolas");
+    cfg.font = ini(L"font", L"Segoe UI");
     cfg.adapter = ini(L"adapter", L"auto");
     cfg.download = iniInt(L"download", cfg.download) & 0xffffff;
     cfg.upload = iniInt(L"upload", cfg.upload) & 0xffffff;
@@ -367,7 +367,7 @@ void saveSettings() {
     WRITE(interval);
     WRITE(unit);
     WRITE(fontSize);
-    WRITE(opacity);
+    WRITE(backgroundOpacity);
     WRITE(historySeconds);
     WRITE(resetDay);
     WRITE(widgetX);
@@ -676,7 +676,7 @@ void drawMain(Graphics &g, int width, int height) {
     g.DrawLines(&pulse, mark, int(std::size(mark)));
     text(g, L"NetPulse", 70, 24, 125, 32, 21, t.fg, true);
     text(g, L"NETWORK MONITOR", 23, 78, 160, 24, 9, t.muted, true);
-    text(g, L"NetPulse 2.0", 23, h - 50, 165, 22, 11, t.muted);
+    text(g, L"NetPulse 2.0.1", 23, h - 50, 165, 22, 11, t.muted);
     float x = 232, cw = w - 264;
     const wchar_t *titles[] = {L"Live network", L"Data usage", L"Network adapters",
                                L"Settings", L"About NetPulse"};
@@ -802,8 +802,8 @@ void drawMain(Graphics &g, int width, int height) {
                                        L"Border color"};
             for (int i = 0; i < 5; ++i)
                 text(g, labels[i], x + 20, sy + 57 + 42 * i, half - 165, 28, 12, t.fg);
-            text(g, L"Meter opacity", x + 20, sy + 320, half - 165, 28, 12, t.fg);
-            text(g, L"Background off + border None = text only.", x + 20, sy + 371, half - 40, 22, 11,
+            text(g, L"Background opacity", x + 20, sy + 320, half - 165, 28, 12, t.fg);
+            text(g, L"Background fades independently of the text.", x + 20, sy + 371, half - 40, 22, 11,
                  t.muted);
             float rx = x + half + 38;
             text(g, L"FRAME DIMENSIONS", rx, sy + 13, half - 40, 24, 11, t.muted, true);
@@ -845,7 +845,7 @@ void drawMain(Graphics &g, int width, int height) {
              11, t.muted);
     } else {
         roundRect(g, x, 113, cw, 226, 12, t.card, t.border);
-        text(g, L"NetPulse 2.0", x + 25, 132, cw - 50, 44, 30, t.fg, true);
+        text(g, L"NetPulse 2.0.1", x + 25, 132, cw - 50, 44, 30, t.fg, true);
         text(g, L"Live network and Bluetooth traffic", x + 25, 178, cw - 50, 28, 16, t.accent, true);
         text(g, L"Live network traffic, an adjustable desktop meter, and local usage history.", x + 25, 224,
              cw - 50, 25, 13, t.fg);
@@ -1063,7 +1063,7 @@ void rebuildControls() {
             toggle(TOGGLE_LOCK, L"Lock meter position", cfg.locked, right, sy + 140, sw);
             toggle(TOGGLE_CLICK, L"Click through meter", cfg.clickThrough, right, sy + 182, sw);
             toggle(TOGGLE_STARTUP, L"Start with Windows", startupEnabled(), right, sy + 307, sw);
-            button(DIGITAL_PRESET, L"Use digital bar", right, sy + 349, sw, 34);
+            button(DIGITAL_PRESET, L"Use classic rectangular bar", right, sy + 349, sw, 34);
         } else if (settingsTab == 2) {
             button(COLOR_DOWN, hexColor(cfg.download), left + sw - 110, sy + 56, 110, 30);
             button(COLOR_UP, hexColor(cfg.upload), left + sw - 110, sy + 98, 110, 30);
@@ -1072,9 +1072,9 @@ void rebuildControls() {
             button(COLOR_BORDER, hexColor(cfg.borderColor), left + sw - 110, sy + 224, 110, 30);
             toggle(TOGGLE_TRANSPARENT, L"Show background", !cfg.transparent, left, sy + 274, sw);
             std::vector<wstring> opacity;
-            for (int i = 20; i <= 100; ++i)
+            for (int i = 0; i <= 100; ++i)
                 opacity.push_back(std::to_wstring(i) + L"%");
-            combo(OPACITY, opacity, cfg.opacity - 20, left + sw - 110, sy + 321, 110);
+            combo(OPACITY, opacity, cfg.backgroundOpacity, left + sw - 110, sy + 321, 110);
             std::vector<wstring> borders, spaces;
             for (int i = 0; i <= 8; ++i)
                 borders.push_back(i ? std::to_wstring(i) + L" px" : L"None (0 px)");
@@ -1340,7 +1340,7 @@ void command(int id, int notification) {
     case OPACITY:
         if (notification != CBN_SELCHANGE)
             return;
-        cfg.opacity = std::clamp(selection(id) + 20, 20, 100);
+        cfg.backgroundOpacity = std::clamp(selection(id), 0, 100);
         break;
     case BORDER_WIDTH:
         if (notification != CBN_SELCHANGE)
@@ -1377,14 +1377,16 @@ void command(int id, int notification) {
         cfg.widget = true;
         cfg.transparent = id == COMPACT_PRESET;
         cfg.horizontal = true;
-        cfg.font = L"Consolas";
+        cfg.font = L"Segoe UI";
+        cfg.fontSize = 12;
+        cfg.bold = false;
         cfg.miniGraph = false;
-        cfg.borderWidth = id == DIGITAL_PRESET ? 1 : 0;
-        cfg.padding = id == DIGITAL_PRESET ? 7 : 3;
+        cfg.borderWidth = 0;
+        cfg.padding = 3;
         cfg.frameWidth = cfg.frameHeight = 0;
         cfg.exactSize = false;
         cfg.unit = np::AutoBytes;
-        cfg.opacity = 100;
+        cfg.backgroundOpacity = 35;
         break;
     case INTERVAL: {
         if (notification != CBN_SELCHANGE)
@@ -1466,7 +1468,7 @@ void command(int id, int notification) {
         cfg.font = defaults.font;
         cfg.fontSize = defaults.fontSize;
         cfg.bold = defaults.bold;
-        cfg.horizontal = false;
+        cfg.horizontal = defaults.horizontal;
         cfg.miniGraph = false;
         cfg.unit = np::AutoBytes;
         cfg.borderWidth = 0;
@@ -1478,8 +1480,8 @@ void command(int id, int notification) {
         cfg.upload = defaults.upload;
         cfg.background = defaults.background;
         cfg.text = defaults.text;
-        cfg.opacity = 100;
-        cfg.transparent = true;
+        cfg.backgroundOpacity = 35;
+        cfg.transparent = defaults.transparent;
         cfg.light = false;
         cfg.clickThrough = false;
         cfg.topmost = true;
@@ -1603,7 +1605,7 @@ void drawWidget(Graphics &g, const WidgetMetrics &m) {
     g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
     const auto &l = m.layout;
     if (!cfg.transparent)
-        fill(g, 0, 0, l.width, l.height, col(cfg.background));
+        fill(g, 0, 0, l.width, l.height, col(cfg.background, np::backgroundAlpha(cfg.backgroundOpacity)));
     if (cfg.borderWidth > 0) {
         float b = std::min({float(cfg.borderWidth), l.width / 2, l.height / 2});
         fill(g, 0, 0, l.width, b, col(cfg.borderColor));
@@ -1672,7 +1674,7 @@ void renderWidget() {
         g.Flush(FlushIntentionSync);
     }
     POINT source{0, 0};
-    BLENDFUNCTION blend{AC_SRC_OVER, 0, BYTE(cfg.opacity * 255 / 100), AC_SRC_ALPHA};
+    BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
     bool ok = UpdateLayeredWindow(widgetWindow, screen, &destination, &size, mem, &source, 0, &blend,
                                   ULW_ALPHA) != FALSE;
     widgetError = ok ? 0 : GetLastError();
@@ -1727,7 +1729,7 @@ void trayMenu(HWND owner) {
     AppendMenuW(m, MF_STRING | (cfg.locked ? MF_CHECKED : 0), TOGGLE_LOCK, L"Lock meter position");
     AppendMenuW(m, MF_STRING, RESTORE_METER, L"Restore meter to screen");
     AppendMenuW(m, MF_STRING | (cfg.bluetooth ? MF_CHECKED : 0), TOGGLE_BLUETOOTH, L"Bluetooth rate");
-    AppendMenuW(m, MF_STRING, DIGITAL_PRESET, L"Digital bar preset");
+    AppendMenuW(m, MF_STRING, DIGITAL_PRESET, L"Classic rectangular bar preset");
     AppendMenuW(m, MF_STRING, COMPACT_PRESET, L"Compact text-only preset");
     AppendMenuW(m, MF_STRING | (!cfg.transparent ? MF_CHECKED : 0), TOGGLE_TRANSPARENT, L"Show background");
     AppendMenuW(m, MF_STRING | (cfg.miniGraph ? MF_CHECKED : 0), TOGGLE_GRAPH, L"Mini activity graph");
@@ -1995,11 +1997,14 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR commandLine, int show) {
     bool hadSettings = GetFileAttributesW(settingsPath.c_str()) != INVALID_FILE_ATTRIBUTES;
     bool upgradeSettings = hadSettings && iniInt(L"settingsVersion", 0) < 2;
     bool v2Upgrade = hadSettings && iniInt(L"settingsVersion", 0) == 2;
+    bool v3Upgrade = hadSettings && iniInt(L"settingsVersion", 0) == 3;
     firstRun = !hadSettings || upgradeSettings;
     if (upgradeSettings)
         CopyFileW(settingsPath.c_str(), (settingsPath + L".v1-backup").c_str(), TRUE);
     if (v2Upgrade)
         CopyFileW(settingsPath.c_str(), (settingsPath + L".v2-backup").c_str(), TRUE);
+    if (v3Upgrade)
+        CopyFileW(settingsPath.c_str(), (settingsPath + L".v3-backup").c_str(), TRUE);
     loadSettings();
     if (v2Upgrade) cfg.widget = true;
     // Startup always restores the saved meter, while leaving the dashboard hidden.

@@ -1,3 +1,9 @@
+# NetPulse 2.0.1
+
+- Restored the compact classic rectangular preset with Segoe UI, regular weight, no border and 35% background opacity.
+- Background opacity can vary from zero to 100 percent while text stays legible.
+- Fixed unnecessary CPU usage by the USBPcap helper and restricted radio discovery to enabled physical devices.
+- Validated live Bluetooth transfer measurements on a Windows PC after reboot.
 # NetPulse 2.0.0
 
 * Redesigned dashboard with digital floating-bar and compact transparent presets.

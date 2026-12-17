@@ -3,6 +3,9 @@
 #include <cmath>
 
 namespace np {
+inline unsigned char backgroundAlpha(int percent) {
+    return static_cast<unsigned char>((std::clamp(percent, 0, 100) * 255 + 50) / 100);
+}
 struct WidgetLayout {
     float width, height, inset, rowHeight, fieldWidth, columnGap, contentTop, graphY;
 };

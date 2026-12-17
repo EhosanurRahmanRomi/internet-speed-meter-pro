@@ -1,4 +1,4 @@
-# NetPulse 2.0.0
+# NetPulse 2.0.1
 
 A lightweight native Windows 10/11 x64 monitor for live download and upload, optional Bluetooth traffic, and local data history.
 
@@ -6,7 +6,7 @@ A lightweight native Windows 10/11 x64 monitor for live download and upload, opt
 
 - Open Customize > Meter & units to change the font, text size (8–56 physical pixels), units, layout or preset. Click Apply text size after entering a value.
 - Open Customize > Size & colors for opacity, padding, borders and custom dimensions. Enable Exact dimensions to use the specified physical width and height. Zero fits the content automatically. Small exact sizes can clip text.
-- Choose the digital bar or compact transparent preset. Drag to move; double-click to open the dashboard.
+- Choose the classic rectangular bar with 35% background opacity or the compact transparent preset. Background opacity is adjustable from 0–100% independently of the text. Drag to move; double-click to open the dashboard.
 - Always-on-top, click-through, position lock and recovery are available in settings and the tray.
 
 ## Bluetooth traffic
@@ -25,9 +25,9 @@ Settings and daily usage are stored in the current user's local application data
 
 ## Installation
 
-Run the 2.0 installer after quitting NetPulse. Existing usage data is preserved. Settings from 1.1 are backed up; the bar is restored and ordinary manual launch opens the dashboard. Startup is optional and off for fresh installations. Upgrades preserve existing Windows startup approval unless the user explicitly selects startup in setup. The executable and installer are unsigned.
+Run the 2.0.1 installer after quitting NetPulse. Existing usage data is preserved. Settings from 1.1 are backed up; the bar is restored and ordinary manual launch opens the dashboard. Startup is optional and off for fresh installations. Upgrades preserve existing Windows startup approval unless the user explicitly selects startup in setup. The executable and installer are unsigned.
 
-[Download the latest Windows installer](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases/latest/download/NetPulse-Setup.exe) · [Release notes and SHA-256](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases/tag/v2.0.0).
+[Download the latest Windows installer](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases/latest/download/NetPulse-Setup.exe) · [Release notes and SHA-256](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases/tag/v2.0.1).
 
 ## Source and build
 

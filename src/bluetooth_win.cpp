@@ -40,7 +40,8 @@ public:
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
         startup.dwFlags = STARTF_USESTDHANDLES;
-        startup.hStdInput = startup.hStdError = null.value;
+        startup.hStdInput = nullptr;
+        startup.hStdError = null.value;
         startup.hStdOutput = write.value;
         PROCESS_INFORMATION info{};
         if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
@@ -96,7 +97,7 @@ bool findRadio(const std::wstring &exe, const std::atomic<bool> &cancel, std::ws
     std::string interfaces = commandOutput(exe, L"--extcap-interfaces", cancel);
     // Accept only device paths returned by USBPcap, and only a unique Bluetooth radio.
     const std::regex path(R"(interface \{value=(\\\\\.\\USBPcap[0-9]+)\})");
-    const std::regex row(R"(\{value=([0-9]{1,3})(?:_[0-9]+)?\}\{display=([^}]*)\})");
+    const std::regex row(R"(\{value=([0-9]{1,3})\}\{display=([^}]*)\}\{enabled=true\})");
     std::set<std::pair<std::wstring, int>> radios;
     for (auto it = std::sregex_iterator(interfaces.begin(), interfaces.end(), path);
          it != std::sregex_iterator() && !cancel.load(); ++it) {

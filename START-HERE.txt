@@ -1,9 +1,9 @@
-NETPULSE 2.0 FOR WINDOWS 10/11 (64 BIT)
+NETPULSE 2.0.1 FOR WINDOWS 10/11 (64 BIT)
 
 Quit the previous app before installing. Your usage history is preserved.
 
-Customize > Meter & units: change the text size (8–56 px), font, layout and preset.
-Customize > Size & colors: enter width/height; enable Exact dimensions, then Apply size.
+Customize > Meter & units: change the text size (8–56 px), font, layout and classic rectangular preset.
+Customize > Size & colors: enter width/height; enable Exact dimensions, then Apply size. Background opacity is independently adjustable.
 Customize > Bluetooth: enable optional outbound traffic monitoring for WH-1000XM6.
 Restart Windows after installing USBPcap if required, start capture and reconnect your headset.
 A dash indicates unavailable Bluetooth measurement.
