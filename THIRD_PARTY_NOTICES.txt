@@ -11,3 +11,9 @@ NetPulse invokes its public CLI and reads its documented output format.
 Source: https://github.com/desowin/usbpcap
 
 Windows system libraries are supplied by Windows and not redistributed.
+
+BlueCaster is a separate application. NetPulse reads its local protocol 1 status and link events.
+https://github.com/SeiyaFunaokaJP/BlueCaster
+
+jsmn v1.1.0 is used under the MIT license. See third-party/jsmn.txt.
+https://github.com/zserge/jsmn/tree/v1.1.0

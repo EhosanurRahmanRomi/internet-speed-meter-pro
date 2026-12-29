@@ -1,8 +1,8 @@
-# NetPulse 2.1.0
+# NetPulse 2.1.1
 
-NetPulse shows live download and upload speeds in a small, always-on-top meter for Windows 10 and 11 (x64). Add a third reading for traffic sent to a Sony WH-1000XM6 over Bluetooth.
+NetPulse shows live download and upload speeds in a small, always-on-top meter for Windows 10 and 11 (x64). Add measured Bluetooth audio traffic or the current LDAC encoder bitrate through BlueCaster.
 
-[**Download the Windows installer**](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases/latest/download/NetPulse-Setup.exe) · [Release notes and checksums](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases/tag/v2.1.0) · [Build from source](#source-and-build)
+[**Download the Windows installer**](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases/latest/download/NetPulse-Setup.exe) · [Release notes and checksums](https://github.com/EhosanurRahmanRomi/internet-speed-meter-pro/releases/tag/v2.1.1) · [Build from source](#source-and-build)
 
 ![NetPulse floating meter showing download, upload and Bluetooth traffic](docs/images/floating-meter.png)
 
@@ -42,6 +42,18 @@ The preview shows the current readings and the bar's physical dimensions. Large 
 
 ## Bluetooth traffic
 
+### BlueCaster
+
+Install BlueCaster separately and connect your headphones in BlueCaster. Under **Customize → Bluetooth** in NetPulse, enable **Show Bluetooth rate** and **Use BlueCaster**. NetPulse reads BlueCaster's live stream statistics locally and reconnects automatically. This mode needs no USB capture. [Get BlueCaster](https://github.com/SeiyaFunaokaJP/BlueCaster/releases)
+
+- **BT** shows the outgoing media rate in kbps, including media headers. It can briefly read above the encoder bitrate. The averaging window follows the selected refresh interval.
+- Enable **Show LDAC bitrate on meter** to display the current encoder bitrate, including changes made by adaptive bitrate. Hover over the NetPulse tray icon to compare both values.
+- A dash indicates missing or stale measurements, a paused meter, or another codec while LDAC mode is selected. Silence can still generate traffic.
+
+### Windows Bluetooth with USBPcap
+
+Turn **Use BlueCaster** off for this method.
+
 1. Pair the WH-1000XM6 in Windows. Bluetooth monitoring requires a compatible USB Bluetooth radio and a separate [USBPcap installation](https://desowin.org/usbpcap/). Restart Windows if the driver installer requests it.
 2. In **Customize → Bluetooth**, turn on **Show Bluetooth rate**. Approve the capture prompt if Windows displays one.
 3. Reconnect the headset once capture starts, then play audio. NetPulse uses the connection event to identify the headset. A dash means a live measurement is unavailable.
@@ -75,7 +87,8 @@ The current binary was built with Zig 0.15.2, C++17 and NSIS 3.13. See the [core
 - src/core.h - rate calculation and usage history
 - src/widget_model.h - physical pixel sizing and launch decisions
 - src/bluetooth_core.h - USB/HCI parsing and headset filtering
-- src/bluetooth_win.cpp - optional capture worker
+- src/bluetooth_win.cpp - BlueCaster subscription and optional USBPcap capture
+- src/bluecaster.h - stream state, sample averaging and stale data handling
 - installer.nsi - Windows installer
 
 API references include [Windows counters](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getiftable2), [layered window API](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-updatelayeredwindow), [USBPcap source](https://github.com/desowin/usbpcap/tree/8dac53227813839841cdd21d0247f6d2fd9e1380).

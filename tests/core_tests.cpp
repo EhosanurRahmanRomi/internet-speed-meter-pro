@@ -1,9 +1,36 @@
+#include "../src/bluecaster.h"
 #include "../src/core.h"
 #include "../src/bluetooth_core.h"
 #include "../src/widget_model.h"
 #include <cassert>
 #include <iostream>
 int main() {
+    // Protocol frames: distinguish codec bitrate from actual media bytes.
+    np::BlueJson json;
+    np::BlueReading reading;
+    auto ingest = [&](const std::string &s, uint64_t t) {
+        assert(json.parse(s));
+        reading.update(json, t);
+    };
+    assert(!json.parse("{"));
+    assert(!json.parse("{}{}"));
+    ingest(R"({"type":"snapshot","state":{"other":{"state":"idle"},"stream":{"state":"streaming","info":{"codec":"LDAC","bitrate_kbps":990}}}})", 10);
+    assert(reading.connected && reading.ldac && reading.encoder == 990 && reading.rate(11, 1000) < 0);
+    ingest(R"({"type":"event","event":{"kind":"link","value":{"bytes_per_second":126000.0}}})", 250);
+    assert(reading.rate(300, 1000) == 1008);
+    ingest(R"({"type":"event","event":{"kind":"link","value":{"bytes_per_second":84000}}})", 500);
+    assert(reading.rate(500, 1000) == 840 && reading.rate(510, 250) == 672);
+    ingest(R"({"type":"event","event":{"kind":"stream","value":{"state":"streaming","info":{"codec":"LDAC","bitrate_kbps":660}}}})", 510);
+    assert(reading.encoder == 660 && reading.rate(520, 1000) == 840);
+    ingest(R"({"type":"event","event":{"kind":"link","value":{"bytes_per_second":"bad"}}})", 550);
+    assert(reading.rate(560, 1000) == 840 && reading.rate(2500, 1000) < 0);
+    ingest(R"({"type":"event","event":{"kind":"stream","value":{"state":"idle"}}})", 2700);
+    assert(!reading.streaming && !reading.encoder && reading.rate(2700, 1000) < 0);
+    ingest(R"({"type":"event","event":{"kind":"stream","value":{"state":"streaming","info":{"codec":"AAC","bitrate_kbps":256}}}})", 2800);
+    assert(!reading.ldac && !reading.encoder && reading.rate(2800, 1000) < 0);
+    ingest(R"({"type":"event","event":{"kind":"link","value":{"bytes_per_second":0}}})", 3000);
+    assert(reading.rate(3000, 1000) == 0);
+    std::cout << "BlueCaster stream, rate, idle, reconnect and stale sample tests passed.\n";
     np::Sampler s;
     std::vector<std::wstring> ids = {L"wifi"};
     assert(s.sample({{L"wifi", {1000, 2000, true}}}, 1, ids).received == 0);

@@ -1,5 +1,13 @@
 # NetPulse Windows validation
 
+## 2.1.1
+
+The Windows x64 executable was built with Zig 0.15.2. Core and BlueCaster tests passed with assertions enabled, including idle and stale readings, codec changes and moving averages.
+
+The reader attached twice to BlueCaster 3.1.9 with a WH-1000XM6. The installed widget reported successful updates at 242 × 14 pixels. Over 21 seconds, 85 observations of its displayed value averaged 1,009.3 kbps. A separate subscription to the same source averaged 1,009.5 kbps. LDAC ran at 990 kbps with no new reported drops in that interval. This checks display accuracy against sender telemetry. The headphones' received data was not measured.
+
+The release installer uses NSIS 3.13. Its extracted executable matched the live-tested binary byte for byte. A silent in-place upgrade completed successfully and preserved settings, usage history and the startup preference. After background launch, the meter showed 1,004 kbps of outgoing media traffic and a 990 kbps LDAC encoder bitrate. Reboot and physical headset reconnection were outside the test.
+
 ## 2.1.0
 
 The release build used Zig 0.15.2 for Windows x64. The C++ tests passed with assertions enabled, including opacity conversion, automatic sizing, row and column gaps, graph placement and clipping.

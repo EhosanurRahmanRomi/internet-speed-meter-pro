@@ -1,3 +1,8 @@
+# NetPulse 2.1.1
+
+- Read BlueCaster traffic directly, compare throughput and LDAC bitrate, and clear stale readings on disconnect.
+- Reconnect in the background while keeping the USBPcap option for Windows Bluetooth.
+
 # NetPulse 2.1.0
 
 - The Text tab applies valid pixel sizes immediately and keeps the editor active while you type. Use 8–72 px, six quick sizes, a slider, plus and minus buttons, or the up and down arrow keys.

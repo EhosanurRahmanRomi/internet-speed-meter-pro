@@ -1,4 +1,6 @@
 #include "bluetooth_win.h"
+#include "bluecaster_win.h"
+#include <sddl.h>
 #include <setupapi.h>
 #include <shlobj.h>
 #include <regex>
@@ -264,4 +266,118 @@ void np::BluetoothMeter::capture() {
         state_.store(BluetoothState::Off);
     else
         state_.store(outcome);
+}
+
+namespace {
+std::wstring bluePipe() {
+    Handle token;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value)) return {};
+    DWORD size = 0;
+    GetTokenInformation(token.value, TokenUser, nullptr, 0, &size);
+    if (!size) return {};
+    std::vector<BYTE> buf(size);
+    if (!GetTokenInformation(token.value, TokenUser, buf.data(), size, &size)) return {};
+    LPWSTR sid = nullptr;
+    if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER *>(buf.data())->User.Sid, &sid)) return {};
+    std::wstring path = L"\\\\.\\pipe\\bluecaster-";
+    path += sid;
+    LocalFree(sid);
+    return path;
+}
+
+// Protocol 1: little-endian length followed by UTF-8 JSON. Keep all I/O on the
+// worker and cancel pending reads on exit, even if the audio service hangs.
+class BlueSession {
+    const std::atomic<bool> &stop_;
+    Handle pipe_, event_;
+    bool transfer(void *data, DWORD size, bool write, ULONGLONG deadline) {
+        auto p = static_cast<BYTE *>(data);
+        while (size && !stop_ && GetTickCount64() < deadline) {
+            OVERLAPPED io{};
+            io.hEvent = event_.value;
+            ResetEvent(io.hEvent);
+            DWORD done = 0;
+            BOOL ok = write ? WriteFile(pipe_.value, p, size, &done, &io)
+                            : ReadFile(pipe_.value, p, size, &done, &io);
+            if (!ok) {
+                if (GetLastError() != ERROR_IO_PENDING) return false;
+                while (!stop_ && GetTickCount64() < deadline &&
+                       WaitForSingleObject(io.hEvent, 150) == WAIT_TIMEOUT) {}
+                if (WaitForSingleObject(io.hEvent, 0) != WAIT_OBJECT_0) {
+                    CancelIoEx(pipe_.value, &io);
+                    GetOverlappedResult(pipe_.value, &io, &done, TRUE);
+                    return false;
+                }
+                if (!GetOverlappedResult(pipe_.value, &io, &done, FALSE)) return false;
+            }
+            if (!done || done > size) return false;
+            p += done;
+            size -= done;
+        }
+        return !size;
+    }
+public:
+    explicit BlueSession(const std::atomic<bool> &stop) : stop_(stop) {}
+    bool open(const std::wstring &path) {
+        if (path.empty()) return false;
+        pipe_.value = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                                  FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+        if (pipe_.value == INVALID_HANDLE_VALUE) return false;
+        event_.value = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        return event_.value != nullptr;
+    }
+    bool send(std::string msg) {
+        DWORD len = DWORD(msg.size());
+        auto until = GetTickCount64() + 2000;
+        return transfer(&len, sizeof(len), true, until) && transfer(msg.data(), len, true, until);
+    }
+    bool receive(std::string &msg, DWORD timeout = 4000) {
+        DWORD len = 0;
+        if (!transfer(&len, sizeof(len), false, GetTickCount64() + timeout) ||
+            !len || len > 4 * 1024 * 1024) return false;
+        msg.resize(len);
+        return transfer(msg.data(), len, false, GetTickCount64() + 3000);
+    }
+};
+} // namespace
+
+void np::BlueCasterMeter::listen() {
+    BlueSession session(stopping_);
+    std::string msg;
+    BlueJson j;
+    BlueReading r;
+    if (!session.open(bluePipe()) ||
+        !session.send(R"({"type":"hello","protocol":1,"client":"NetPulse/2.1.1"})") ||
+        !session.receive(msg) || !j.parse(msg) || j.str(0, "type") != "welcome" || j.num(0, "protocol") != 1 ||
+        !session.receive(msg) || !j.parse(msg) || j.str(0, "type") != "snapshot") return;
+    r.update(j, GetTickCount64());
+    if (!session.send(R"({"type":"request","id":7,"method":"diag.subscribe","params":{"link":true,"logs":null}})"))
+        return;
+    bool subscribed = false;
+    while (session.receive(msg, !subscribed || r.streaming ? 5000 : 60000) && j.parse(msg)) {
+        if (j.str(0, "type") == "response" && j.num(0, "id") == 7) {
+            if (j.get(j.get(0, "error"), "code") >= 0) return;
+            subscribed = true;
+        }
+        r.update(j, GetTickCount64());
+        if (subscribed) publish(r);
+    }
+}
+void np::BlueCasterMeter::start() {
+    if (worker_.joinable()) return;
+    stopping_ = false;
+    try {
+        worker_ = std::thread([this] {
+            while (!stopping_) {
+                try { listen(); } catch (...) {}
+                publish({});
+                for (int i = 0; i < 20 && !stopping_; ++i) Sleep(100);
+            }
+        });
+    } catch (...) { publish({}); }
+}
+void np::BlueCasterMeter::stop() {
+    stopping_ = true;
+    if (worker_.joinable()) worker_.join();
+    publish({});
 }

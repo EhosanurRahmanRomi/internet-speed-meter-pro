@@ -1,4 +1,4 @@
-// NetPulse 2.1.0 | Native Windows network monitor | MIT license
+// NetPulse 2.1.1 | Native Windows network monitor | MIT license
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -30,6 +30,7 @@
 #include "core.h"
 #include "widget_model.h"
 #include "bluetooth_win.h"
+#include "bluecaster_win.h"
 using namespace Gdiplus;
 using std::wstring;
 
@@ -42,7 +43,7 @@ struct Settings {
     bool light = false, widget = true, topmost = true, transparent = false, clickThrough = false,
          locked = false;
     bool horizontal = true, bold = false, miniGraph = false, closeToTray = true, startHidden = false;
-    bool bluetooth = false, exactSize = false;
+    bool bluetooth = false, exactSize = false, blueCaster = false, encoderRate = false;
     int interval = 1000, unit = np::AutoBytes, fontSize = 12, backgroundOpacity = 35, historySeconds = 120,
         resetDay = 1;
     bool italic = false, underline = false, shadow = false;
@@ -100,6 +101,16 @@ bool backgroundLaunch = false, requestDashboard = false, firstRun = false;
 int trayRetries = 0;
 DWORD widgetError = 0;
 np::BluetoothMeter bluetoothMeter;
+np::BlueCasterMeter blueMeter;
+np::BlueReading blue;
+double mediaKbps = -1;
+void enableMeter(bool manual) {
+    if (!cfg.bluetooth || !cfg.blueCaster) blueMeter.stop();
+    if (!cfg.bluetooth || cfg.blueCaster) bluetoothMeter.requestStop();
+    if (!cfg.bluetooth) return;
+    if (cfg.blueCaster) blueMeter.start();
+    else if (manual) bluetoothMeter.start();
+}
 double bluetoothKbps = 0;
 uint64_t bluetoothBytes = 0;
 unsigned bluetoothGeneration = 0;
@@ -126,7 +137,19 @@ void updateLayoutSize(RECT bounds) {
     layoutWidth = bounds.right / dpiScale;
     layoutHeight = bounds.bottom / dpiScale;
 }
+wstring bluetoothLabel() {
+    if (cfg.blueCaster && blue.ldac && !paused && mediaKbps >= 0)
+        return cfg.encoderRate ? L"LDAC" : L"BT";
+    return L"BT";
+}
 wstring bluetoothStatus() {
+    if (cfg.bluetooth && cfg.blueCaster) {
+        if (paused) return L"Paused";
+        if (!blue.connected) return L"Waiting for BlueCaster";
+        if (!blue.streaming) return L"Waiting for Bluetooth audio";
+        if (mediaKbps < 0) return L"Waiting for link data";
+        return blue.ldac ? L"BlueCaster  ·  LDAC" : L"BlueCaster  ·  Bluetooth audio";
+    }
     switch (bluetoothDisplayState) {
     case np::BluetoothState::Off: return L"Off";
     case np::BluetoothState::Manual: return L"Click Start Bluetooth capture";
@@ -141,13 +164,30 @@ wstring bluetoothStatus() {
     return L"Off";
 }
 wstring bluetoothReading() {
+    if (cfg.blueCaster && cfg.encoderRate) {
+        if (paused || mediaKbps < 0 || !blue.encoder) return L"— kbps";
+        return std::to_wstring(blue.encoder) + L" kbps";
+    }
     if (paused || bluetoothDisplayState != np::BluetoothState::Live)
         return L"— kbps";
     wchar_t buf[32]{};
     swprintf(buf, std::size(buf), L"%.0f kbps", bluetoothKbps);
     return buf;
 }
+wstring bluetoothDetail() {
+    if (!cfg.blueCaster || paused || mediaKbps < 0) return bluetoothStatus();
+    wstring text = L"Media " + std::to_wstring(int(mediaKbps + .5)) + L" kbps";
+    if (blue.encoder) text += L"  ·  LDAC " + std::to_wstring(blue.encoder) + L" kbps";
+    return text;
+}
 void sampleBluetooth(ULONGLONG now) {
+    blue = cfg.blueCaster && cfg.bluetooth ? blueMeter.read() : np::BlueReading{};
+    mediaKbps = blue.rate(now, cfg.interval);
+    if (cfg.bluetooth && cfg.blueCaster) {
+        bluetoothDisplayState = mediaKbps >= 0 ? np::BluetoothState::Live : np::BluetoothState::Starting;
+        bluetoothKbps = mediaKbps;
+        return;
+    }
     if (!cfg.bluetooth) {
         bluetoothDisplayState = np::BluetoothState::Off;
         return;
@@ -309,6 +349,9 @@ void loadSettings() {
     cfg.closeToTray = iniInt(L"closeToTray", 1);
     cfg.startHidden = iniInt(L"settingsVersion", 0) >= 3 && iniInt(L"startHidden", 0);
     cfg.bluetooth = iniInt(L"bluetooth", 0);
+    auto core = dataDir + L"\\..\\BlueCaster\\bluecaster-core.exe";
+    cfg.blueCaster = iniInt(L"blueCaster", GetFileAttributesW(core.c_str()) != INVALID_FILE_ATTRIBUTES);
+    cfg.encoderRate = iniInt(L"encoderRate", 0);
     cfg.exactSize = iniInt(L"exactSize", 0);
     cfg.interval = std::clamp(iniInt(L"interval", 1000), 250, 3000);
     cfg.unit = std::clamp(iniInt(L"unit", np::AutoBytes), 0, int(np::GigaBytes));
@@ -379,6 +422,8 @@ void saveSettings() {
     WRITE(closeToTray);
     WRITE(startHidden);
     WRITE(bluetooth);
+    WRITE(blueCaster);
+    WRITE(encoderRate);
     WRITE(exactSize);
     WRITE(interval);
     WRITE(unit);
@@ -611,7 +656,8 @@ void poll() {
     if (trayReady) {
         wstring tip = L"NetPulse\nDownload: " + np::speed(current.down, cfg.unit) + L"\nUpload: " +
                       np::speed(current.up, cfg.unit);
-        if (cfg.bluetooth) tip += L"\nBluetooth: " + bluetoothReading();
+        if (cfg.bluetooth)
+            tip += cfg.blueCaster ? L"\n" + bluetoothDetail() : L"\nBluetooth: " + bluetoothReading();
         wcsncpy_s(tray.szTip, tip.c_str(), _TRUNCATE);
         tray.uFlags = NIF_TIP;
         Shell_NotifyIconW(NIM_MODIFY, &tray);
@@ -695,7 +741,7 @@ void drawMain(Graphics &g, int width, int height) {
     g.DrawLines(&pulse, mark, int(std::size(mark)));
     text(g, L"NetPulse", 70, 24, 125, 32, 21, t.fg, true);
     text(g, L"NETWORK MONITOR", 23, 78, 160, 24, 9, t.muted, true);
-    text(g, L"NetPulse 2.1.0", 23, h - 50, 165, 22, 11, t.muted);
+    text(g, L"NetPulse 2.1.1", 23, h - 50, 165, 22, 11, t.muted);
     float x = 232, cw = w - 264;
     const wchar_t *titles[] = {L"Live network", L"Data usage", L"Network adapters",
                                L"Settings", L"About NetPulse"};
@@ -851,17 +897,24 @@ void drawMain(Graphics &g, int width, int height) {
                  t.muted);
         } else if (settingsTab == 3) {
             text(g, L"BLUETOOTH AUDIO RATE", x + 20, sy + 13, half - 40, 24, 11, t.muted, true);
-            text(g, L"Sony WH-1000XM6", x + 20, sy + 49, half - 40, 36, 19, t.fg, true);
+            text(g, cfg.blueCaster ? bluetoothStatus() : L"Sony WH-1000XM6", x + 20, sy + 49, half - 40, 36, 19, t.fg, true);
             text(g, bluetoothReading(), x + 20, sy + 89, half - 40, 52, 28, t.accent, true,
                  StringAlignmentNear, L"Consolas");
-            text(g, bluetoothStatus(), x + 20, sy + 246, half - 40, 25, 11, t.fg);
+            text(g, bluetoothDetail(), x + 20, sy + 246, half - 40, 25, 11, t.fg);
             float rx = x + half + 38;
-            text(g, L"CAPTURE SETUP", rx, sy + 13, half - 40, 24, 11, t.muted, true);
-            text(g, L"1. Install USBPcap and restart Windows.", rx, sy + 63, half - 40, 32, 12, t.fg);
-            text(g, L"2. Start capture and approve Windows if asked.", rx, sy + 101, half - 40, 32, 12, t.fg);
-            text(g, L"3. Reconnect the headset, then play audio.", rx, sy + 139, half - 40, 32, 12, t.fg);
-            text(g, L"Counts outbound Bluetooth ACL payload.", rx, sy + 212, half - 40, 25, 12, t.muted);
-            text(g, L"No packet files. No internet connection needed.", rx, sy + 240, half - 40, 25, 11, t.muted);
+            if (cfg.blueCaster) {
+                text(g, L"BLUECASTER", rx, sy + 13, half - 40, 24, 11, t.muted, true);
+                text(g, L"BT shows media traffic including headers.", rx, sy + 108, half - 40, 28, 12, t.fg);
+                text(g, L"LDAC shows the live encoder bitrate.", rx, sy + 140, half - 40, 28, 12, t.fg);
+                text(g, L"Connect your headphones in BlueCaster.", rx, sy + 201, half - 40, 28, 12, t.muted);
+                text(g, L"NetPulse reconnects automatically.", rx, sy + 231, half - 40, 28, 12, t.muted);
+            } else {
+                text(g, L"USBPCAP", rx, sy + 13, half - 40, 24, 11, t.muted, true);
+                text(g, L"1. Install USBPcap and restart Windows.", rx, sy + 63, half - 40, 32, 12, t.fg);
+                text(g, L"2. Start capture and approve if asked.", rx, sy + 101, half - 40, 32, 12, t.fg);
+                text(g, L"3. Reconnect the headset, then play audio.", rx, sy + 139, half - 40, 32, 12, t.fg);
+                text(g, L"Counts outbound Bluetooth ACL payload.", rx, sy + 212, half - 40, 25, 12, t.muted);
+            }
         } else {
             text(g, L"MONITORING & STARTUP", x + 20, sy + 13, half - 40, 24, 11, t.muted, true);
             text(g, L"Refresh interval", x + 20, sy + 48, half - 40, 24, 12, t.fg);
@@ -882,7 +935,7 @@ void drawMain(Graphics &g, int width, int height) {
              settingsFailed ? Color(255, 139, 132) : t.muted);
     } else {
         roundRect(g, x, 113, cw, 226, 12, t.card, t.border);
-        text(g, L"NetPulse 2.1.0", x + 25, 132, cw - 50, 44, 30, t.fg, true);
+        text(g, L"NetPulse 2.1.1", x + 25, 132, cw - 50, 44, 30, t.fg, true);
         text(g, L"Live network and Bluetooth traffic", x + 25, 178, cw - 50, 28, 16, t.accent, true);
         text(g, L"Live network traffic, an adjustable desktop meter, and local usage history.", x + 25, 224,
              cw - 50, 25, 13, t.fg);
@@ -971,6 +1024,8 @@ enum IDs {
     TOGGLE_BLUETOOTH,
     START_BLUETOOTH,
     USBPCAP_HELP,
+    USE_BLUECASTER,
+    SHOW_ENCODER,
     TOGGLE_EXACT,
     FONT_PIXELS,
     TEXT_OPACITY,
@@ -1208,8 +1263,13 @@ void rebuildControls() {
             button(APPLY_FRAME, L"Apply size", right + sw * .55f + 8, sy + 338, sw * .45f - 8, 31);
         } else if (settingsTab == 3) {
             toggle(TOGGLE_BLUETOOTH, L"Show Bluetooth rate", cfg.bluetooth, left, sy + 150, sw);
-            button(START_BLUETOOTH, L"Start Bluetooth capture", left, sy + 195, sw);
-            button(USBPCAP_HELP, L"Get USBPcap", right, sy + 300, sw);
+            toggle(USE_BLUECASTER, L"Use BlueCaster", cfg.blueCaster, left, sy + 195, sw);
+            if (cfg.blueCaster)
+                toggle(SHOW_ENCODER, L"Show LDAC bitrate on meter", cfg.encoderRate, right, sy + 55, sw);
+            else {
+                button(START_BLUETOOTH, L"Start Bluetooth capture", left, sy + 285, sw);
+                button(USBPCAP_HELP, L"Get USBPcap", right, sy + 285, sw);
+            }
         } else {
             combo(INTERVAL,
                   {L"250 ms • responsive", L"500 ms", L"1000 ms • balanced", L"2000 ms",
@@ -1499,10 +1559,16 @@ void command(int id, int notification) {
         break;
     case TOGGLE_BLUETOOTH:
         cfg.bluetooth = !cfg.bluetooth;
-        if (cfg.bluetooth)
-            bluetoothMeter.start();
-        else
-            bluetoothMeter.requestStop();
+        enableMeter(true);
+        sampleBluetooth(GetTickCount64());
+        break;
+    case USE_BLUECASTER:
+        cfg.blueCaster = !cfg.blueCaster;
+        enableMeter(false);
+        sampleBluetooth(GetTickCount64());
+        break;
+    case SHOW_ENCODER:
+        cfg.encoderRate = !cfg.encoderRate;
         sampleBluetooth(GetTickCount64());
         break;
     case START_BLUETOOTH:
@@ -1770,8 +1836,7 @@ void command(int id, int notification) {
             settingsPath = path;
             loadSettings();
             settingsPath = original;
-            if (!cfg.bluetooth)
-                bluetoothMeter.requestStop();
+            enableMeter(false);
             sampleBluetooth(GetTickCount64());
             resetBaselines();
             SetTimer(mainWindow, 1, cfg.interval, nullptr);
@@ -1857,7 +1922,7 @@ WidgetMetrics measureWidget() {
     }
     float arrow = std::max(measure(L"↓"), measure(L"↑"));
     if (cfg.bluetooth) {
-        arrow = std::max(arrow, measure(L"BT"));
+        arrow = std::max(arrow, measure(cfg.blueCaster && cfg.encoderRate ? L"LDAC" : L"BT"));
         numberWidth = std::max({numberWidth, measure(L"8888 kbps"), measure(bluetoothReading())});
     }
     return {np::widgetLayout(numberWidth + arrow + 4, font.GetHeight(&g) + (cfg.shadow ? 4 : 2),
@@ -1920,7 +1985,7 @@ void drawWidget(Graphics &g, const WidgetMetrics &m) {
     };
     line(0, L"↓", np::speed(current.down, cfg.unit), cfg.download);
     line(1, L"↑", np::speed(current.up, cfg.unit), cfg.upload);
-    if (cfg.bluetooth) line(2, L"BT", bluetoothReading(), RGB(99, 179, 255));
+    if (cfg.bluetooth) line(2, bluetoothLabel().c_str(), bluetoothReading(), RGB(99, 179, 255));
     if (cfg.miniGraph && l.graphY + 26 <= l.height - l.inset)
         drawGraph(g, l.inset, l.graphY, l.width - 2 * l.inset, 26, true);
 }
@@ -1999,8 +2064,16 @@ void renderWidget() {
     DeleteObject(dib);
     DeleteDC(mem);
     ReleaseDC(nullptr, screen);
-    if (ok)
+    if (ok) {
         renderedSize = size;
+        // Expose the rendered reading to assistive tools on this custom-drawn window.
+        wstring name = L"NetPulse floating meter";
+        if (cfg.bluetooth) {
+            name += L" | " + bluetoothLabel() + L" " + bluetoothReading();
+            if (cfg.blueCaster) name += L" | " + bluetoothDetail();
+        }
+        SetWindowTextW(widgetWindow, name.c_str());
+    }
 }
 void applyWidget(bool place) {
     if (!widgetWindow)
@@ -2247,6 +2320,7 @@ LRESULT CALLBACK MainProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         DestroyWindow(w);
         return 0;
     case WM_DESTROY:
+        blueMeter.stop();
         bluetoothMeter.shutdown();
         KillTimer(w, 1);
         KillTimer(w, 2);
@@ -2387,7 +2461,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR commandLine, int show) {
     DWMNCRENDERINGPOLICY noFrame = DWMNCRP_DISABLED;
     DwmSetWindowAttribute(widgetWindow, DWMWA_NCRENDERING_POLICY, &noFrame, sizeof(noFrame));
     applyWidget(true);
-    if (cfg.bluetooth && !backgroundLaunch) bluetoothMeter.start();
+    enableMeter(!backgroundLaunch);
     addTray();
     poll();
     rebuildControls();

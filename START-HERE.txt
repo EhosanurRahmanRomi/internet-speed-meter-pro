@@ -1,4 +1,4 @@
-NETPULSE 2.1.0 FOR WINDOWS 10/11 (64 BIT)
+NETPULSE 2.1.1 FOR WINDOWS 10/11 (64 BIT)
 
 Quit the previous app before installing. Your usage history is preserved.
 
@@ -9,8 +9,9 @@ Use Fit bar to text if a fixed frame clips your readings.
 
 Choose the layout, units or rectangular preset in Customize > Meter & units.
 Adjust the background and frame separately in Customize > Frame & colors.
-Customize > Bluetooth: enable optional outbound traffic monitoring for WH-1000XM6.
-Restart Windows after installing USBPcap if required, start capture and reconnect your headset.
+Under Customize > Bluetooth, turn on Show Bluetooth rate and Use BlueCaster.
+BT shows media traffic including headers. Show LDAC bitrate on meter switches to the encoder rate.
+For Windows Bluetooth, turn off Use BlueCaster and start USBPcap capture.
 A dash indicates unavailable Bluetooth measurement.
 
 Double-click the bar or tray icon to open the dashboard.
